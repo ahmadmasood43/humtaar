@@ -1,0 +1,120 @@
+[
+  {
+    "title": "Trailhead backend stack",
+    "create_time": 1789030800.0,
+    "update_time": 1789034400.0,
+    "conversation_id": "cg-trailhead-1",
+    "current_node": "n9",
+    "mapping": {
+      "root": {"id": "root", "message": null, "parent": null, "children": ["n0"]},
+      "n0": {
+        "id": "n0", "parent": "root", "children": ["n1"],
+        "message": {
+          "author": {"role": "system"}, "create_time": null,
+          "content": {"content_type": "text", "parts": [""]},
+          "metadata": {"is_visually_hidden_from_conversation": true}
+        }
+      },
+      "n1": {
+        "id": "n1", "parent": "n0", "children": ["n2"],
+        "message": {
+          "author": {"role": "user"}, "create_time": 1789030800.0,
+          "content": {"content_type": "text", "parts": ["I'm building Trailhead, a hiking trail finder web app. Should I use Postgres or SQLite for the backend?"]}
+        }
+      },
+      "n2": {
+        "id": "n2", "parent": "n1", "children": ["b1", "n3"],
+        "message": {
+          "author": {"role": "assistant"}, "create_time": 1789030860.0, "recipient": "all",
+          "content": {"content_type": "text", "parts": ["For a multi-user web app with spatial queries, Postgres with PostGIS is the usual choice. SQLite is simpler to run but has fewer spatial features."]}
+        }
+      },
+      "b1": {
+        "id": "b1", "parent": "n2", "children": ["b2"],
+        "message": {
+          "author": {"role": "user"}, "create_time": 1789030900.0,
+          "content": {"content_type": "text", "parts": ["What about MongoDB instead?"]}
+        }
+      },
+      "b2": {
+        "id": "b2", "parent": "b1", "children": [],
+        "message": {
+          "author": {"role": "assistant"}, "create_time": 1789030960.0, "recipient": "all",
+          "content": {"content_type": "text", "parts": ["MongoDB has geospatial indexes too, but this branch was abandoned."]}
+        }
+      },
+      "n3": {
+        "id": "n3", "parent": "n2", "children": ["n4"],
+        "message": {
+          "author": {"role": "user"}, "create_time": 1789031000.0,
+          "content": {"content_type": "text", "parts": ["OK, let's go with Postgres and PostGIS. Which map tile provider should I use?"]}
+        }
+      },
+      "n4": {
+        "id": "n4", "parent": "n3", "children": ["n5"],
+        "message": {
+          "author": {"role": "assistant"}, "create_time": 1789031030.0, "recipient": "browser",
+          "content": {"content_type": "code", "text": "search(\"map tile provider pricing\")"}
+        }
+      },
+      "n5": {
+        "id": "n5", "parent": "n4", "children": ["n6"],
+        "message": {
+          "author": {"role": "tool"}, "create_time": 1789031040.0,
+          "content": {"content_type": "tether_browsing_display", "result": "pricing pages..."}
+        }
+      },
+      "n6": {
+        "id": "n6", "parent": "n5", "children": ["n7"],
+        "message": {
+          "author": {"role": "assistant"}, "create_time": 1789031050.0, "recipient": "all",
+          "content": {"content_type": "thoughts", "thoughts": [{"summary": "comparing", "content": "internal reasoning"}]}
+        }
+      },
+      "n7": {
+        "id": "n7", "parent": "n6", "children": ["n8"],
+        "message": {
+          "author": {"role": "assistant"}, "create_time": 1789031100.0, "recipient": "all",
+          "content": {"content_type": "text", "parts": ["Common options are Mapbox, MapTiler and self-hosted OpenMapTiles. They differ mainly on price and offline support."]}
+        }
+      },
+      "n8": {
+        "id": "n8", "parent": "n7", "children": ["n9"],
+        "message": {
+          "author": {"role": "user"}, "create_time": 1789031200.0,
+          "content": {"content_type": "text", "parts": ["I can't decide on tiles yet. Cost matters: I want to keep total hosting under $20 a month."]}
+        }
+      },
+      "n9": {
+        "id": "n9", "parent": "n8", "children": [],
+        "message": {
+          "author": {"role": "assistant"}, "create_time": 1789031260.0, "recipient": "all",
+          "content": {"content_type": "text", "parts": ["Then the MapTiler free tier is worth trying first; you can switch later."]}
+        }
+      }
+    }
+  },
+  {
+    "title": "Banana bread",
+    "create_time": 1789894800.0,
+    "update_time": 1789895000.0,
+    "id": "cg-banana",
+    "current_node": "m2",
+    "mapping": {
+      "m1": {
+        "id": "m1", "parent": null, "children": ["m2"],
+        "message": {
+          "author": {"role": "user"}, "create_time": 1789894800.0,
+          "content": {"content_type": "multimodal_text", "parts": [{"content_type": "image_asset_pointer", "asset_pointer": "file-123"}, "How do I make banana bread with these overripe bananas?"]}
+        }
+      },
+      "m2": {
+        "id": "m2", "parent": "m1", "children": [],
+        "message": {
+          "author": {"role": "assistant"}, "create_time": 1789894900.0, "recipient": "all",
+          "content": {"content_type": "text", "parts": ["Mash three bananas, mix with butter, sugar, egg and flour, then bake at 175 C for an hour."]}
+        }
+      }
+    }
+  }
+]

@@ -29,8 +29,10 @@ exports/
 latest-pack*.md
 usage_log*.csv
 !phase0/usage_log_template.csv
-notes/
-interviews/
+/notes/
+/interviews/
+phase0/notes/
+phase0/interviews/
 
 # Python
 .venv/

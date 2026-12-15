@@ -1,0 +1,196 @@
+"""Humtaar command line. Run `humtaar --help`."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import sys
+from pathlib import Path
+
+from . import __version__, db, keys, library, paths, search
+
+ROLE = {"user": "You", "assistant": "Assistant"}
+
+
+def _print_report(name: str, r: library.ImportReport) -> None:
+    extra = f", {r.missing} missing" if r.missing else ""
+    print(f"{name}: {r.added} added, {r.updated} updated, {r.unchanged} unchanged{extra}")
+
+
+# ---------------------------------------------------------------- commands
+
+
+def cmd_import(args, conn):
+    for raw in args.paths:
+        kind, report = library.import_export(conn, Path(raw), label=args.label)
+        _print_report(f"{Path(raw).name} ({library.SOURCE_LABELS[kind]})", report)
+
+
+def cmd_notes(args, conn):
+    if args.action == "add":
+        if not args.folder:
+            raise ValueError("Give the folder to add: humtaar notes add <folder>")
+        _print_report(args.folder, library.add_notes_folder(conn, Path(args.folder), label=args.label))
+    elif args.action == "sync":
+        results = library.sync_all_notes(conn)
+        if not results:
+            print("No notes folders yet. Add one: humtaar notes add <folder>")
+        for label, report in results:
+            _print_report(label, report)
+
+
+def cmd_capture(args, conn):
+    if args.link:
+        item_id = library.capture_link(conn, args.link, note=args.text or "", title=args.title)
+    elif args.file:
+        item_id = library.capture_file(conn, Path(args.file), note=args.text or "")
+    elif args.text:
+        item_id = library.capture_text(conn, args.text, title=args.title)
+    else:
+        raise ValueError("Give text, --link URL or --file PATH")
+    print(f"Captured as #{item_id}")
+
+
+def cmd_search(args, conn):
+    hits = search.search(conn, args.query, source_kind=args.source, since=args.since,
+                         limit=args.limit, include_missing=args.include_missing)
+    if not hits:
+        print("No matches.")
+        return
+    for h in hits:
+        where = f"message {h.part + 1}" if h.part >= 0 else h.kind
+        missing = "  [file missing]" if h.status == "missing" else ""
+        print(f"#{h.item_id}  {h.date}  {h.title[:70]}  ({h.source_label}, {where}){missing}")
+        print(f"      {h.snippet[:180]}")
+
+
+def cmd_show(args, conn):
+    data = library.get_item(conn, args.item_id, version=args.version)
+    item, ver = data["item"], data["version"]
+    print(f"#{item['id']}  {ver['title']}")
+    print(f"{item['source_label']} · {item['kind']} · version {ver['number']} of {data['n_versions']}"
+          f"{' · file missing from its folder' if item['status'] == 'missing' else ''}")
+    if ver["uri"]:
+        print(ver["uri"])
+    print()
+    for m in data["messages"]:
+        print(f"[{m['seq'] + 1}] {ROLE[m['role']]} ({(m['ts'] or '')[:16].replace('T', ' ')}):")
+        print(m["text"])
+        print()
+    if ver["body"]:
+        print(ver["body"])
+
+
+def cmd_delete(args, conn):
+    data = library.get_item(conn, args.item_id)
+    title = data["version"]["title"]
+    if not args.yes:
+        answer = input(f"Permanently delete #{args.item_id} \"{title}\" and all its versions? [y/N] ")
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Cancelled.")
+            return
+    library.delete_item(conn, args.item_id)
+    print(f"Deleted #{args.item_id}.")
+
+
+def cmd_status(args, conn):
+    rows = conn.execute(
+        """SELECT s.kind, s.label, s.last_import_at,
+                  count(i.id) AS items, sum(i.status = 'missing') AS missing
+           FROM sources s LEFT JOIN items i ON i.source_id = s.id
+           GROUP BY s.id ORDER BY s.kind, s.label"""
+    ).fetchall()
+    if not rows:
+        print("Nothing imported yet. Start with: humtaar import <chatgpt-or-claude-export.zip>")
+    for r in rows:
+        missing = f", {r['missing']} missing" if r["missing"] else ""
+        noun = "item" if r["items"] == 1 else "items"
+        print(f"{r['label']}  ({r['kind']}): {r['items']} {noun}{missing}, "
+              f"last import {(r['last_import_at'] or 'never')[:16].replace('T', ' ')}")
+    print(f"Data folder: {paths.data_dir()}")
+    print(f"Anthropic API key: {keys.key_source('anthropic')}")
+
+
+def cmd_key(args, conn):
+    if args.action == "set":
+        value = getpass.getpass(f"Paste your {args.provider} API key (input hidden): ").strip()
+        if not value:
+            raise ValueError("No key entered")
+        keys.set_key(args.provider, value)
+        print("Saved in your system keychain.")
+    elif args.action == "delete":
+        print("Removed." if keys.delete_key(args.provider) else "No key was stored.")
+    else:
+        print(f"{args.provider}: {keys.key_source(args.provider)}")
+
+
+# ---------------------------------------------------------------- parser
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="humtaar", description="Your own project memory across every AI assistant.")
+    p.add_argument("--version", action="version", version=f"humtaar {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("import", help="Import ChatGPT or Claude data exports (zip, folder or JSON)")
+    s.add_argument("paths", nargs="+")
+    s.add_argument("--label", help='Name this source, e.g. "ChatGPT (work)"')
+    s.set_defaults(func=cmd_import)
+
+    s = sub.add_parser("notes", help="Add or re-read folders of Markdown notes")
+    s.add_argument("action", choices=["add", "sync"])
+    s.add_argument("folder", nargs="?")
+    s.add_argument("--label")
+    s.set_defaults(func=cmd_notes)
+
+    s = sub.add_parser("capture", help="Save a thought, a link or a file")
+    s.add_argument("text", nargs="?", help="The text, or your note about a link or file")
+    s.add_argument("--link")
+    s.add_argument("--file")
+    s.add_argument("--title")
+    s.set_defaults(func=cmd_capture)
+
+    s = sub.add_parser("search", help="Search everything you have imported")
+    s.add_argument("query")
+    s.add_argument("--source", choices=["chatgpt", "claude", "notes_folder", "capture"])
+    s.add_argument("--since", help="YYYY-MM-DD")
+    s.add_argument("--limit", type=int, default=20)
+    s.add_argument("--include-missing", action="store_true", help="Include notes whose file was removed")
+    s.set_defaults(func=cmd_search)
+
+    s = sub.add_parser("show", help="Show one item")
+    s.add_argument("item_id", type=int)
+    s.add_argument("--version", type=int, help="An earlier version number")
+    s.set_defaults(func=cmd_show)
+
+    s = sub.add_parser("delete", help="Permanently delete one item")
+    s.add_argument("item_id", type=int)
+    s.add_argument("--yes", action="store_true")
+    s.set_defaults(func=cmd_delete)
+
+    s = sub.add_parser("status", help="What is imported and where it is stored")
+    s.set_defaults(func=cmd_status)
+
+    s = sub.add_parser("key", help="Store your model API key in the system keychain")
+    s.add_argument("action", choices=["set", "status", "delete"])
+    s.add_argument("provider", nargs="?", default="anthropic", choices=["anthropic"])
+    s.set_defaults(func=cmd_key)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    conn = db.connect()
+    try:
+        args.func(args, conn)
+    except (KeyError, ValueError, keys.KeychainUnavailable) as exc:
+        message = exc.args[0] if exc.args else str(exc)
+        print(f"Error: {message}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

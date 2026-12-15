@@ -31,7 +31,7 @@ FORBIDDEN_PATHS = [
     (re.compile(r"(^|/)secrets\.[^/]*$"), "secrets file"),
     (re.compile(r"\.(pem|key|p12|sqlite|sqlite-wal|sqlite-shm|db|zip)$"), "key, database or archive"),
     (re.compile(r"(^|/)(usage_log(?!_template)[^/]*\.csv|[^/]*-review\.csv)$"), "participant data"),
-    (re.compile(r"(^|/)(notes|interviews)/"), "participant notes"),
+    (re.compile(r"^(phase0/)?(notes|interviews)/"), "participant notes"),
 ]
 
 # Real exports may only appear as made-up test or example data.
