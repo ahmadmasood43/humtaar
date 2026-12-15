@@ -30,7 +30,7 @@ def test_a_changed_conversation_gets_a_new_version_and_keeps_the_old_one(conn, e
     old = library.get_item(conn, item_id, version=1)
     assert "flu" not in "\n".join(m["text"] for m in old["messages"])
     assert [h.item_id for h in search.search(conn, "flu")] == [item_id]
-    rows = conn.execute("SELECT DISTINCT version_id FROM search_index WHERE item_id = ?", (item_id,)).fetchall()
+    rows = conn.execute("SELECT DISTINCT version_id FROM passages WHERE item_id = ?", (item_id,)).fetchall()
     assert [r[0] for r in rows] == [current["version"]["id"]], "only the current version is searchable"
 
 

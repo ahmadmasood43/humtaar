@@ -6,9 +6,11 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
+    "fastembed>=0.10.0",
     "keyring",
     "platformdirs",
     "pypdf",
+    "sqlite-vec>=0.1.9",
 ]
 
 [project.scripts]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from platformdirs import user_config_path, user_data_path
+from platformdirs import user_cache_path, user_config_path, user_data_path
 
 
 def _private_dir(path: Path) -> Path:
@@ -29,3 +29,10 @@ def db_path() -> Path:
 
 def blob_dir() -> Path:
     return _private_dir(data_dir() / "blobs")
+
+
+def model_dir() -> Path:
+    """Downloaded model files. Safe to delete; they are downloaded again when needed."""
+    override = os.environ.get("HUMTAAR_CACHE_DIR")
+    root = Path(override).expanduser() if override else user_cache_path("humtaar")
+    return _private_dir(root / "models")

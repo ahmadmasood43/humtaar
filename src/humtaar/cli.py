@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import sqlite3
 import sys
 from pathlib import Path
 
-from . import __version__, db, keys, library, paths, search
+from . import __version__, config, db, embeddings, keys, library, paths, search
 
 ROLE = {"user": "You", "assistant": "Assistant"}
 
@@ -17,16 +18,45 @@ def _print_report(name: str, r: library.ImportReport) -> None:
     print(f"{name}: {r.added} added, {r.updated} updated, {r.unchanged} unchanged{extra}")
 
 
+def _embedder(settings: config.Config):
+    return embeddings.default_embedder(settings.search)
+
+
+def _index(conn, settings: config.Config, *, quiet: bool = False) -> None:
+    """Embed new passages for meaning search. Keyword search works either way."""
+    embedder = _embedder(settings)
+    if embedder is None:
+        return
+    pending = embeddings.pending_count(conn, embedder.name)
+    if not pending:
+        return
+    if not quiet:
+        print(f"Preparing meaning search for {pending:,} passages "
+              "(on this computer; the first run downloads the model)...", file=sys.stderr)
+
+    def progress(done: int, total: int) -> None:
+        if not quiet and total >= 512:
+            print(f"  {done:,} / {total:,}", file=sys.stderr)
+
+    try:
+        embeddings.index_pending(conn, embedder, progress=progress)
+    except Exception as exc:  # e.g. offline on first run: keep going without meaning search
+        print(f"Warning: meaning search is not ready ({type(exc).__name__}: {exc}). "
+              "Keyword search still works; run `humtaar index` later.", file=sys.stderr)
+
+
 # ---------------------------------------------------------------- commands
 
 
-def cmd_import(args, conn):
+def cmd_import(args, conn, settings):
     for raw in args.paths:
         kind, report = library.import_export(conn, Path(raw), label=args.label)
         _print_report(f"{Path(raw).name} ({library.SOURCE_LABELS[kind]})", report)
+    if not args.no_index:
+        _index(conn, settings)
 
 
-def cmd_notes(args, conn):
+def cmd_notes(args, conn, settings):
     if args.action == "add":
         if not args.folder:
             raise ValueError("Give the folder to add: humtaar notes add <folder>")
@@ -37,9 +67,11 @@ def cmd_notes(args, conn):
             print("No notes folders yet. Add one: humtaar notes add <folder>")
         for label, report in results:
             _print_report(label, report)
+    if not args.no_index:
+        _index(conn, settings)
 
 
-def cmd_capture(args, conn):
+def cmd_capture(args, conn, settings):
     if args.link:
         item_id = library.capture_link(conn, args.link, note=args.text or "", title=args.title)
     elif args.file:
@@ -49,22 +81,48 @@ def cmd_capture(args, conn):
     else:
         raise ValueError("Give text, --link URL or --file PATH")
     print(f"Captured as #{item_id}")
+    if not args.no_index:
+        _index(conn, settings, quiet=True)
 
 
-def cmd_search(args, conn):
-    hits = search.search(conn, args.query, source_kind=args.source, since=args.since,
-                         limit=args.limit, include_missing=args.include_missing)
+def cmd_search(args, conn, settings):
+    embedder = None if args.keyword_only else _embedder(settings)
+    try:
+        hits = search.search(conn, args.query, embedder=embedder,
+                             max_meaning_distance=settings.search.max_meaning_distance,
+                             source_kind=args.source, since=args.since,
+                             limit=args.limit, include_missing=args.include_missing)
+    except Exception as exc:
+        if embedder is None or isinstance(exc, sqlite3.Error):
+            raise
+        print(f"Warning: meaning search failed ({type(exc).__name__}); showing keyword matches only.",
+              file=sys.stderr)
+        hits = search.search(conn, args.query, source_kind=args.source, since=args.since,
+                             limit=args.limit, include_missing=args.include_missing)
     if not hits:
         print("No matches.")
         return
     for h in hits:
         where = f"message {h.part + 1}" if h.part >= 0 else h.kind
+        how = "  (by meaning)" if h.matched == "meaning" else ""
         missing = "  [file missing]" if h.status == "missing" else ""
-        print(f"#{h.item_id}  {h.date}  {h.title[:70]}  ({h.source_label}, {where}){missing}")
+        print(f"#{h.item_id}  {h.date}  {h.title[:70]}  ({h.source_label}, {where}){how}{missing}")
         print(f"      {h.snippet[:180]}")
 
 
-def cmd_show(args, conn):
+def cmd_index(args, conn, settings):
+    embedder = _embedder(settings)
+    if embedder is None:
+        print(f"Meaning search is turned off in {config.config_file()}.")
+        return
+    if args.rebuild:
+        embeddings.clear(conn)
+    _index(conn, settings)
+    print(f"Meaning search: {embeddings.pending_count(conn, embedder.name):,} passages waiting "
+          f"(model {embedder.name}).")
+
+
+def cmd_show(args, conn, settings):
     data = library.get_item(conn, args.item_id, version=args.version)
     item, ver = data["item"], data["version"]
     print(f"#{item['id']}  {ver['title']}")
@@ -81,7 +139,7 @@ def cmd_show(args, conn):
         print(ver["body"])
 
 
-def cmd_delete(args, conn):
+def cmd_delete(args, conn, settings):
     data = library.get_item(conn, args.item_id)
     title = data["version"]["title"]
     if not args.yes:
@@ -93,7 +151,7 @@ def cmd_delete(args, conn):
     print(f"Deleted #{args.item_id}.")
 
 
-def cmd_status(args, conn):
+def cmd_status(args, conn, settings):
     rows = conn.execute(
         """SELECT s.kind, s.label, s.last_import_at,
                   count(i.id) AS items, sum(i.status = 'missing') AS missing
@@ -107,11 +165,19 @@ def cmd_status(args, conn):
         noun = "item" if r["items"] == 1 else "items"
         print(f"{r['label']}  ({r['kind']}): {r['items']} {noun}{missing}, "
               f"last import {(r['last_import_at'] or 'never')[:16].replace('T', ' ')}")
+    passages = conn.execute("SELECT count(*) FROM passages WHERE text != ''").fetchone()[0]
+    embedder = _embedder(settings)
+    if embedder is not None:
+        waiting = embeddings.pending_count(conn, embedder.name)
+        ready = "ready" if not waiting else f"{waiting:,} passages waiting (run `humtaar index`)"
+        print(f"Search: {passages:,} passages; meaning search {ready}")
+    else:
+        print(f"Search: {passages:,} passages; meaning search turned off")
     print(f"Data folder: {paths.data_dir()}")
     print(f"Anthropic API key: {keys.key_source('anthropic')}")
 
 
-def cmd_key(args, conn):
+def cmd_key(args, conn, settings):
     if args.action == "set":
         value = getpass.getpass(f"Paste your {args.provider} API key (input hidden): ").strip()
         if not value:
@@ -135,12 +201,14 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("import", help="Import ChatGPT or Claude data exports (zip, folder or JSON)")
     s.add_argument("paths", nargs="+")
     s.add_argument("--label", help='Name this source, e.g. "ChatGPT (work)"')
+    s.add_argument("--no-index", action="store_true", help="Skip preparing meaning search")
     s.set_defaults(func=cmd_import)
 
     s = sub.add_parser("notes", help="Add or re-read folders of Markdown notes")
     s.add_argument("action", choices=["add", "sync"])
     s.add_argument("folder", nargs="?")
     s.add_argument("--label")
+    s.add_argument("--no-index", action="store_true", help="Skip preparing meaning search")
     s.set_defaults(func=cmd_notes)
 
     s = sub.add_parser("capture", help="Save a thought, a link or a file")
@@ -148,6 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--link")
     s.add_argument("--file")
     s.add_argument("--title")
+    s.add_argument("--no-index", action="store_true", help="Skip preparing meaning search")
     s.set_defaults(func=cmd_capture)
 
     s = sub.add_parser("search", help="Search everything you have imported")
@@ -156,7 +225,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--since", help="YYYY-MM-DD")
     s.add_argument("--limit", type=int, default=20)
     s.add_argument("--include-missing", action="store_true", help="Include notes whose file was removed")
+    s.add_argument("--keyword-only", action="store_true", help="Match words exactly; skip meaning search")
     s.set_defaults(func=cmd_search)
+
+    s = sub.add_parser("index", help="Prepare meaning search for everything not yet prepared")
+    s.add_argument("--rebuild", action="store_true", help="Start again from scratch")
+    s.set_defaults(func=cmd_index)
 
     s = sub.add_parser("show", help="Show one item")
     s.add_argument("item_id", type=int)
@@ -180,9 +254,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        settings = config.load()
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     conn = db.connect()
     try:
-        args.func(args, conn)
+        args.func(args, conn, settings)
     except (KeyError, ValueError, keys.KeychainUnavailable) as exc:
         message = exc.args[0] if exc.args else str(exc)
         print(f"Error: {message}", file=sys.stderr)

@@ -11,9 +11,54 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from typing import Callable
+
+import sqlite_vec
+
 from . import paths
 
-MIGRATIONS: list[str] = [
+
+def _passages_and_vectors(conn: sqlite3.Connection) -> None:
+    """2: search works on Passages; vectors for meaning search, shared by identical text."""
+    from . import passages
+
+    for sql in [
+        """CREATE TABLE passages (
+               id INTEGER PRIMARY KEY,
+               item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+               version_id INTEGER NOT NULL REFERENCES versions(id) ON DELETE CASCADE,
+               part INTEGER NOT NULL,
+               start INTEGER NOT NULL,
+               text TEXT NOT NULL,
+               text_hash TEXT NOT NULL
+           )""",
+        "CREATE INDEX passages_item ON passages(item_id)",
+        "CREATE INDEX passages_hash ON passages(text_hash)",
+        """CREATE VIRTUAL TABLE passages_fts USING fts5(
+               title, text, tokenize = 'unicode61 remove_diacritics 2'
+           )""",
+        # Kept in step by triggers, so cascading deletes clean the index too.
+        """CREATE TRIGGER passages_ai AFTER INSERT ON passages BEGIN
+               INSERT INTO passages_fts (rowid, title, text)
+               SELECT new.id, v.title, new.text FROM versions v WHERE v.id = new.version_id;
+           END""",
+        """CREATE TRIGGER passages_ad AFTER DELETE ON passages BEGIN
+               DELETE FROM passages_fts WHERE rowid = old.id;
+           END""",
+        """CREATE TABLE vectors (
+               model TEXT NOT NULL,
+               text_hash TEXT NOT NULL,
+               embedding BLOB NOT NULL,
+               PRIMARY KEY (model, text_hash)
+           )""",
+        "DROP TABLE search_index",
+    ]:
+        conn.execute(sql)
+    for (item_id,) in conn.execute("SELECT id FROM items").fetchall():
+        passages.rebuild(conn, item_id)
+
+
+MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     # 1: raw layer and keyword search
     """
     CREATE TABLE sources (
@@ -66,6 +111,7 @@ MIGRATIONS: list[str] = [
         tokenize = 'unicode61 remove_diacritics 2'
     );
     """,
+    _passages_and_vectors,
 ]
 
 
@@ -76,6 +122,9 @@ def now() -> str:
 def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path or paths.db_path())
     conn.row_factory = sqlite3.Row
+    conn.enable_load_extension(True)
+    sqlite_vec.load(conn)  # vector distance functions
+    conn.enable_load_extension(False)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     migrate(conn)
@@ -85,7 +134,16 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 def migrate(conn: sqlite3.Connection) -> int:
     """Apply pending migrations. Returns the schema version."""
     current = conn.execute("PRAGMA user_version").fetchone()[0]
-    for number, sql in enumerate(MIGRATIONS[current:], start=current + 1):
-        with conn:
-            conn.executescript(f"BEGIN; {sql}; PRAGMA user_version = {number}; COMMIT;")
+    for number, step in enumerate(MIGRATIONS[current:], start=current + 1):
+        if isinstance(step, str):
+            conn.executescript(f"BEGIN; {step}; PRAGMA user_version = {number}; COMMIT;")
+            continue
+        conn.execute("BEGIN")
+        try:
+            step(conn)
+            conn.execute(f"PRAGMA user_version = {number}")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
     return conn.execute("PRAGMA user_version").fetchone()[0]

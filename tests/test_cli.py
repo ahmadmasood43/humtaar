@@ -21,6 +21,31 @@ def test_demo_walkthrough(capsys, examples):
 
     code, out, _ = run(capsys, "status")
     assert "ChatGPT  (chatgpt): 2 items" in out and "Anthropic API key: not set" in out
+    assert "meaning search ready" in out
+
+
+def test_search_labels_matches_found_only_by_meaning(capsys):
+    run(capsys, "capture", "Demo: Friday")
+    code, out, _ = run(capsys, "search", "deadline")
+    assert code == 0 and "Demo: Friday" in out and "(by meaning)" in out
+    assert "No matches" in run(capsys, "search", "deadline", "--keyword-only")[1]
+
+
+def test_no_index_then_index_command(capsys):
+    run(capsys, "capture", "SQLite it is", "--no-index")
+    assert "1 passages waiting" in run(capsys, "status")[1]
+    code, out, _ = run(capsys, "index")
+    assert code == 0 and "0 passages waiting" in out
+
+
+def test_meaning_search_can_be_turned_off(capsys, tmp_path):
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "config.toml").write_text("[search]\nmeaning = false\n")
+    run(capsys, "capture", "SQLite it is")
+    assert "meaning search turned off" in run(capsys, "status")[1]
+    (tmp_path / "config" / "config.toml").write_text("[search]\nmeening = false\n")
+    code, _, err = run(capsys, "status")
+    assert code == 1 and "Unknown setting" in err
 
 
 def test_errors_are_short_messages_not_tracebacks(capsys, tmp_path):

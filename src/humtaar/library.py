@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import paths
+from . import embeddings, passages, paths
 from .db import now
 from .importers import ImportedItem, exports, notes
 
@@ -47,20 +47,6 @@ def get_or_create_source(conn: sqlite3.Connection, kind: str, label: str, locati
 
 
 # ---------------------------------------------------------------- items and versions
-
-
-def _index(conn: sqlite3.Connection, item_id: int, version_id: int, imp: ImportedItem) -> None:
-    conn.execute("DELETE FROM search_index WHERE item_id = ?", (item_id,))
-    rows = [(imp.title, m.text, item_id, version_id, seq) for seq, m in enumerate(imp.messages)]
-    if imp.body:
-        rows.append((imp.title, imp.body, item_id, version_id, -1))
-    if imp.uri and imp.kind == "link":
-        rows.append((imp.title, imp.uri, item_id, version_id, -2))
-    if not rows:  # still findable by title
-        rows.append((imp.title, "", item_id, version_id, -1))
-    conn.executemany(
-        "INSERT INTO search_index (title, text, item_id, version_id, part) VALUES (?, ?, ?, ?, ?)", rows
-    )
 
 
 def store_item(conn: sqlite3.Connection, source_id: int, imp: ImportedItem) -> tuple[str, int]:
@@ -102,7 +88,7 @@ def store_item(conn: sqlite3.Connection, source_id: int, imp: ImportedItem) -> t
     conn.execute(
         "UPDATE items SET current_version_id = ?, status = 'active' WHERE id = ?", (version_id, item_id)
     )
-    _index(conn, item_id, version_id, imp)
+    passages.rebuild(conn, item_id)
     return outcome, item_id
 
 
@@ -282,15 +268,15 @@ def get_item(conn: sqlite3.Connection, item_id: int, version: int | None = None)
 
 
 def delete_item(conn: sqlite3.Connection, item_id: int) -> None:
-    """Delete an Item, all its Versions and its search entries. Cannot be undone."""
+    """Delete an Item, all its Versions, Passages and their vectors. Cannot be undone."""
     with conn:
         if conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone() is None:
             raise KeyError(f"No item #{item_id}")
         uris = [r["uri"] for r in conn.execute(
             "SELECT DISTINCT uri FROM versions WHERE item_id = ? AND uri LIKE 'file:%'", (item_id,)
         )]
-        conn.execute("DELETE FROM search_index WHERE item_id = ?", (item_id,))
-        conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        conn.execute("DELETE FROM items WHERE id = ?", (item_id,))  # cascades to versions and passages
+        embeddings.remove_orphans(conn)
     blob_root = paths.blob_dir().resolve()
     for uri in uris:
         path = Path(uri.removeprefix("file://"))
