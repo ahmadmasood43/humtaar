@@ -1,0 +1,61 @@
+[
+  {
+    "uuid": "cl-trailhead-2",
+    "name": "Trailhead: simplify storage",
+    "created_at": "2026-10-05T09:00:00.000000Z",
+    "updated_at": "2026-10-05T09:40:00.000000Z",
+    "chat_messages": [
+      {
+        "uuid": "a1", "sender": "human", "created_at": "2026-10-05T09:00:00.000000Z",
+        "text": "Update on Trailhead: I've decided to drop Postgres. I'll use SQLite with Litestream backups, since it's just me and maybe 500 users.",
+        "content": [{"type": "text", "text": "Update on Trailhead: I've decided to drop Postgres. I'll use SQLite with Litestream backups, since it's just me and maybe 500 users."}],
+        "attachments": [], "files": []
+      },
+      {
+        "uuid": "a2", "sender": "assistant", "created_at": "2026-10-05T09:01:00.000000Z",
+        "text": "",
+        "content": [
+          {"type": "thinking", "thinking": "internal reasoning that must not be imported"},
+          {"type": "text", "text": "That's reasonable at that scale. For spatial queries, you can use the SQLite R*Tree module or SpatiaLite."}
+        ],
+        "attachments": [], "files": []
+      },
+      {
+        "uuid": "a3", "sender": "human", "created_at": "2026-10-05T09:10:00.000000Z",
+        "text": "Good. I'll use the R*Tree module. I also chose MapLibre with MapTiler tiles. I promised my friend Bilal a demo by November 30.",
+        "content": [{"type": "text", "text": "Good. I'll use the R*Tree module. I also chose MapLibre with MapTiler tiles. I promised my friend Bilal a demo by November 30."}],
+        "attachments": [], "files": []
+      },
+      {
+        "uuid": "a4", "sender": "assistant", "created_at": "2026-10-05T09:11:00.000000Z",
+        "text": "",
+        "content": [
+          {"type": "tool_use", "name": "web_search", "input": {"query": "maplibre maptiler"}},
+          {"type": "tool_result", "content": [{"type": "text", "text": "search results"}]},
+          {"type": "text", "text": "Great plan. MapLibre works well with MapTiler's free tier."}
+        ],
+        "attachments": [], "files": []
+      },
+      {
+        "uuid": "a5", "sender": "human", "created_at": "2026-10-05T09:30:00.000000Z",
+        "text": "Here are my notes.",
+        "content": [{"type": "text", "text": "Here are my notes."}],
+        "attachments": [{"file_name": "notes.md", "file_type": "text/markdown", "extracted_content": "TODO: offline maps? Auth via magic links or passkeys?"}],
+        "files": []
+      },
+      {
+        "uuid": "a6", "sender": "assistant", "created_at": "2026-10-05T09:31:00.000000Z",
+        "text": "Two open questions stand out: whether to support offline maps, and which login method to use.",
+        "content": [{"type": "text", "text": "Two open questions stand out: whether to support offline maps, and which login method to use."}],
+        "attachments": [], "files": []
+      }
+    ]
+  },
+  {
+    "uuid": "cl-empty",
+    "name": "",
+    "created_at": "2026-10-06T10:00:00.000000Z",
+    "updated_at": "2026-10-06T10:00:00.000000Z",
+    "chat_messages": []
+  }
+]

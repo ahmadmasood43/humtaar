@@ -1,0 +1,39 @@
+# This repository is public. Only code that anyone can use goes in it.
+# Decisions, research and anything private stay on this computer (ADR 0004).
+
+# Decisions, research and domain notes
+docs/
+GLOSSARY.md
+private/
+phase0/PROTOCOL.md
+phase0/INTERVIEW_GUIDE.md
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+secrets.*
+
+# Real user data
+data/
+exports/
+*.sqlite
+*.sqlite-*
+*.zip
+
+# Phase 0 participant material
+*-review.csv
+*-pack.md
+*-pack-compact.md
+latest-pack*.md
+usage_log*.csv
+!phase0/usage_log_template.csv
+notes/
+interviews/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

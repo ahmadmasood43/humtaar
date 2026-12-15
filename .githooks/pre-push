@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Refuse a push that would publish private material.
+
+This repository is public. Only code that anyone can use may be pushed:
+no decisions or research (docs/, GLOSSARY.md), no Phase 0 participant
+material, no exports or databases, and nothing that looks like a secret.
+
+Every commit being pushed is checked: the paths it touches and the text of
+the files it adds or changes. Extra private strings (for example your own
+email addresses) can be listed one per line in private/push-denylist.txt,
+which is itself never pushed.
+
+Enable once per clone:  git config core.hooksPath .githooks
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ZERO = "0" * 40
+
+FORBIDDEN_PATHS = [
+    (re.compile(r"^docs/"), "private decisions and research"),
+    (re.compile(r"^GLOSSARY\.md$"), "private glossary"),
+    (re.compile(r"^private/"), "private folder"),
+    (re.compile(r"(^|/)(PROTOCOL|INTERVIEW_GUIDE)\.md$"), "private Phase 0 document"),
+    (re.compile(r"(^|/)\.env(\.[^/]*)?$"), "environment file"),
+    (re.compile(r"(^|/)secrets\.[^/]*$"), "secrets file"),
+    (re.compile(r"\.(pem|key|p12|sqlite|sqlite-wal|sqlite-shm|db|zip)$"), "key, database or archive"),
+    (re.compile(r"(^|/)(usage_log(?!_template)[^/]*\.csv|[^/]*-review\.csv)$"), "participant data"),
+    (re.compile(r"(^|/)(notes|interviews)/"), "participant notes"),
+]
+
+# Real exports may only appear as made-up test or example data.
+EXPORT_FILE = re.compile(r"(^|/)conversations[^/]*\.json$")
+EXPORT_ALLOWED = re.compile(r"^(phase0/)?(tests/fixtures|examples)/")
+
+SECRET_PATTERNS = [
+    (re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}"), "Anthropic API key"),
+    (re.compile(r"sk-(proj-)?[A-Za-z0-9_\-]{32,}"), "OpenAI-style API key"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}"), "GitHub token"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{40,}"), "GitHub token"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS access key"),
+    (re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"), "Google API key"),
+    (re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}"), "Slack token"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "private key"),
+]
+
+
+def git(*args: str, cwd: Path | None = None) -> bytes:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True
+    ).stdout
+
+
+def load_denylist(root: Path) -> list[str]:
+    path = root / "private" / "push-denylist.txt"
+    if not path.exists():
+        return []
+    return [
+        line.strip().lower()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
+def check_path(path: str) -> str | None:
+    for pattern, reason in FORBIDDEN_PATHS:
+        if pattern.search(path):
+            return reason
+    if EXPORT_FILE.search(path) and not EXPORT_ALLOWED.search(path):
+        return "looks like a real chat export"
+    return None
+
+
+def check_text(text: str, denylist: list[str]) -> str | None:
+    for pattern, reason in SECRET_PATTERNS:
+        if pattern.search(text):
+            return reason
+    lowered = text.lower()
+    for item in denylist:
+        if item in lowered:
+            return "a string from private/push-denylist.txt"
+    return None
+
+
+def commits_to_check(local_sha: str, cwd: Path | None = None) -> list[str]:
+    """Commits reachable from local_sha that no remote-tracking branch has."""
+    out = git("rev-list", local_sha, "--not", "--remotes", cwd=cwd).decode()
+    return [line for line in out.split() if line]
+
+
+def problems_in_commit(commit: str, denylist: list[str], cwd: Path | None = None) -> list[str]:
+    found = []
+    changed = git(
+        "diff-tree", "--root", "-r", "--no-commit-id", "--name-only",
+        "--diff-filter=AMRC", "-z", commit, cwd=cwd,
+    ).decode("utf-8", "replace").split("\0")
+    for path in filter(None, changed):
+        reason = check_path(path)
+        if reason:
+            found.append(f"{commit[:8]} {path}: {reason}")
+            continue
+        blob = git("show", f"{commit}:{path}", cwd=cwd)
+        if b"\0" in blob[:8000]:
+            continue  # binary
+        reason = check_text(blob.decode("utf-8", "replace"), denylist)
+        if reason:
+            found.append(f"{commit[:8]} {path}: contains {reason}")
+    return found
+
+
+def main(stdin_lines: list[str], cwd: Path | None = None) -> int:
+    root = Path(git("rev-parse", "--show-toplevel", cwd=cwd).decode().strip())
+    denylist = load_denylist(root)
+    problems: list[str] = []
+    for line in stdin_lines:
+        parts = line.split()
+        if len(parts) != 4:
+            continue
+        _local_ref, local_sha, _remote_ref, _remote_sha = parts
+        if local_sha == ZERO:
+            continue  # deleting a remote branch
+        for commit in commits_to_check(local_sha, cwd=root):
+            problems.extend(problems_in_commit(commit, denylist, cwd=root))
+    if problems:
+        print("Push blocked: this repository is public and these would be published:",
+              file=sys.stderr)
+        for p in sorted(set(problems)):
+            print(f"  {p}", file=sys.stderr)
+        print("Remove them from the commits (not just from the latest one) and try again.",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.stdin.read().splitlines()))
