@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import embeddings, passages, paths
+from . import claims, embeddings, passages, paths
 from .db import now
 from .importers import ImportedItem, exports, notes
 
@@ -89,6 +89,8 @@ def store_item(conn: sqlite3.Connection, source_id: int, imp: ImportedItem) -> t
         "UPDATE items SET current_version_id = ?, status = 'active' WHERE id = ?", (version_id, item_id)
     )
     passages.rebuild(conn, item_id)
+    if outcome == "updated":
+        claims.repin(conn, item_id, version_id)  # ADR 0003
     return outcome, item_id
 
 

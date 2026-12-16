@@ -8,7 +8,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import __version__, config, db, embeddings, keys, library, paths, search
+from . import __version__, cli_claims, config, db, embeddings, keys, library, llm, paths, search
 
 ROLE = {"user": "You", "assistant": "Assistant"}
 
@@ -173,6 +173,10 @@ def cmd_status(args, conn, settings):
         print(f"Search: {passages:,} passages; meaning search {ready}")
     else:
         print(f"Search: {passages:,} passages; meaning search turned off")
+    n_claims = conn.execute("SELECT count(*) FROM claims WHERE status != 'rejected'").fetchone()[0]
+    if n_claims:
+        n_projects = conn.execute("SELECT count(*) FROM projects").fetchone()[0]
+        print(f"Understanding: {n_claims:,} claims, {n_projects} projects")
     print(f"Data folder: {paths.data_dir()}")
     print(f"Anthropic API key: {keys.key_source('anthropic')}")
 
@@ -249,6 +253,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("action", choices=["set", "status", "delete"])
     s.add_argument("provider", nargs="?", default="anthropic", choices=["anthropic"])
     s.set_defaults(func=cmd_key)
+
+    cli_claims.add_commands(sub)
     return p
 
 
@@ -262,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     conn = db.connect()
     try:
         args.func(args, conn, settings)
-    except (KeyError, ValueError, keys.KeychainUnavailable) as exc:
+    except (KeyError, ValueError, keys.KeychainUnavailable, llm.ModelError) as exc:
         message = exc.args[0] if exc.args else str(exc)
         print(f"Error: {message}", file=sys.stderr)
         return 1

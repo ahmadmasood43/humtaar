@@ -6,6 +6,11 @@ Example ~/.config/humtaar/config.toml:
     meaning = true
     embedding_model = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     max_meaning_distance = 0.8
+
+    [models]
+    extraction = "claude-haiku-5-5"
+    extraction_effort = "medium"
+    batch_from = 20     # use the Batch API when this many requests are waiting
 """
 
 from __future__ import annotations
@@ -29,8 +34,16 @@ class SearchConfig:
 
 
 @dataclass(frozen=True)
+class ModelsConfig:
+    extraction: str = "claude-haiku-5-5"
+    extraction_effort: str = "medium"
+    batch_from: int = 20
+
+
+@dataclass(frozen=True)
 class Config:
     search: SearchConfig = SearchConfig()
+    models: ModelsConfig = ModelsConfig()
 
 
 def config_file() -> Path:
@@ -53,4 +66,5 @@ def load() -> Config:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path} is not valid TOML: {exc}") from exc
-    return Config(search=_section(SearchConfig, data.get("search", {})))
+    return Config(search=_section(SearchConfig, data.get("search", {})),
+                  models=_section(ModelsConfig, data.get("models", {})))

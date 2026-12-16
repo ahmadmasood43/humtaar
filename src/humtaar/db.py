@@ -112,6 +112,108 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     );
     """,
     _passages_and_vectors,
+    # 3: the derived layer. Everything here comes from a model or the User's review,
+    # can be rebuilt from the raw layer, and is removed with the Items it came from.
+    """
+    CREATE TABLE projects (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'archived')),
+        created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE extraction_runs (
+        id INTEGER PRIMARY KEY,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        version_id INTEGER NOT NULL,
+        first_unit INTEGER NOT NULL,
+        last_unit INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        prompt_version TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('submitted', 'done', 'failed', 'discarded')),
+        batch_id TEXT,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        finished_at TEXT
+    );
+    CREATE INDEX extraction_runs_batch ON extraction_runs(batch_id);
+
+    -- How far extraction has got through each Item's current Version.
+    CREATE TABLE extraction_state (
+        item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+        version_id INTEGER NOT NULL,
+        units_done INTEGER NOT NULL,
+        prompt_version TEXT NOT NULL
+    );
+
+    CREATE TABLE segments (
+        id INTEGER PRIMARY KEY,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        version_id INTEGER NOT NULL,
+        first_unit INTEGER NOT NULL,
+        last_unit INTEGER NOT NULL,
+        topic TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        work_name TEXT NOT NULL DEFAULT '',
+        run_id INTEGER REFERENCES extraction_runs(id) ON DELETE SET NULL
+    );
+    CREATE INDEX segments_item ON segments(item_id);
+
+    CREATE TABLE segment_projects (
+        segment_id INTEGER NOT NULL REFERENCES segments(id) ON DELETE CASCADE,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status IN ('auto', 'suggested', 'accepted', 'rejected')),
+        decided_at TEXT NOT NULL,
+        PRIMARY KEY (segment_id, project_id)
+    );
+
+    CREATE TABLE claims (
+        id INTEGER PRIMARY KEY,
+        segment_id INTEGER REFERENCES segments(id) ON DELETE SET NULL,
+        type TEXT NOT NULL CHECK (type IN ('decision', 'open_question', 'constraint', 'preference',
+                                           'commitment', 'progress', 'idea', 'fact')),
+        scope TEXT NOT NULL CHECK (scope IN ('project', 'personal')),
+        text TEXT NOT NULL,
+        model_text TEXT NOT NULL,
+        asserted_by TEXT NOT NULL CHECK (asserted_by IN ('user', 'assistant_accepted', 'assistant_unconfirmed')),
+        confidence TEXT NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
+        status TEXT NOT NULL DEFAULT 'unreviewed'
+            CHECK (status IN ('unreviewed', 'confirmed', 'edited', 'rejected')),
+        valid_at TEXT,
+        recorded_at TEXT NOT NULL,
+        reviewed_at TEXT,
+        run_id INTEGER REFERENCES extraction_runs(id) ON DELETE SET NULL
+    );
+    CREATE INDEX claims_segment ON claims(segment_id);
+
+    CREATE TABLE citations (
+        id INTEGER PRIMARY KEY,
+        claim_id INTEGER NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        version_id INTEGER NOT NULL REFERENCES versions(id) ON DELETE CASCADE,
+        part INTEGER NOT NULL,
+        start INTEGER NOT NULL,
+        end INTEGER NOT NULL,
+        quote TEXT NOT NULL,
+        stale INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX citations_claim ON citations(claim_id);
+    CREATE INDEX citations_item ON citations(item_id);
+
+    -- A Claim always has at least one Citation: when its last one goes, so does the Claim.
+    CREATE TRIGGER citations_ad AFTER DELETE ON citations BEGIN
+        DELETE FROM claims WHERE id = old.claim_id
+            AND NOT EXISTS (SELECT 1 FROM citations WHERE claim_id = old.claim_id);
+    END;
+
+    CREATE TABLE candidate_dismissals (
+        work_key TEXT PRIMARY KEY,
+        dismissed_at TEXT NOT NULL
+    );
+    """,
 ]
 
 
