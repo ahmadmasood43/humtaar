@@ -8,7 +8,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import __version__, cli_claims, config, db, embeddings, keys, library, llm, paths, search
+from . import __version__, cli_claims, config, db, embeddings, keys, library, llm, paths, search, sync
 
 ROLE = {"user": "You", "assistant": "Assistant"}
 
@@ -108,6 +108,45 @@ def cmd_search(args, conn, settings):
         missing = "  [file missing]" if h.status == "missing" else ""
         print(f"#{h.item_id}  {h.date}  {h.title[:70]}  ({h.source_label}, {where}){how}{missing}")
         print(f"      {h.snippet[:180]}")
+
+
+def _print_sync(summary: "sync.SyncSummary", *, quiet_if_unchanged: bool) -> None:
+    for r in summary.results:
+        if r.note:
+            print(f"{r.name}: {r.note}")
+        elif r.report and (r.changed or not quiet_if_unchanged):
+            _print_report(r.name, r.report)
+    if summary.waiting_sessions and not quiet_if_unchanged:
+        print(f"{summary.waiting_sessions} Claude Code session(s) in use; they will be imported once quiet.")
+
+
+def cmd_sync(args, conn, settings):
+    summary = sync.sync_all(conn, settings.sync)
+    _print_sync(summary, quiet_if_unchanged=False)
+    if not summary.results:
+        print("Nothing to sync. See the [sync] settings in the README.")
+    if not args.no_index:
+        _index(conn, settings)
+
+
+def cmd_watch(args, conn, settings):
+    import time
+    from datetime import datetime
+
+    interval = args.interval or settings.sync.interval_seconds
+    print(f"Watching for new Claude Code sessions, exports in {', '.join(settings.sync.export_folders)} "
+          f"and notes changes every {interval}s. Stop with Ctrl+C.", flush=True)
+    try:
+        while True:
+            summary = sync.sync_all(conn, settings.sync)
+            if summary.changed:
+                print(f"[{datetime.now():%H:%M}]", flush=True)
+                _print_sync(summary, quiet_if_unchanged=True)
+                _index(conn, settings, quiet=True)
+                sys.stdout.flush()
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print("Stopped.")
 
 
 def cmd_index(args, conn, settings):
@@ -225,12 +264,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("search", help="Search everything you have imported")
     s.add_argument("query")
-    s.add_argument("--source", choices=["chatgpt", "claude", "notes_folder", "capture"])
+    s.add_argument("--source", choices=["chatgpt", "claude", "claude_code", "notes_folder", "capture"])
     s.add_argument("--since", help="YYYY-MM-DD")
     s.add_argument("--limit", type=int, default=20)
     s.add_argument("--include-missing", action="store_true", help="Include notes whose file was removed")
     s.add_argument("--keyword-only", action="store_true", help="Match words exactly; skip meaning search")
     s.set_defaults(func=cmd_search)
+
+    s = sub.add_parser("sync", help="Import new Claude Code sessions, exports in Downloads, and notes changes")
+    s.add_argument("--no-index", action="store_true", help="Skip preparing meaning search")
+    s.set_defaults(func=cmd_sync)
+
+    s = sub.add_parser("watch", help="Keep syncing in the background until stopped")
+    s.add_argument("--interval", type=int, help="Seconds between checks (default from settings: 60)")
+    s.set_defaults(func=cmd_watch)
 
     s = sub.add_parser("index", help="Prepare meaning search for everything not yet prepared")
     s.add_argument("--rebuild", action="store_true", help="Start again from scratch")

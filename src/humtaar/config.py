@@ -11,6 +11,13 @@ Example ~/.config/humtaar/config.toml:
     extraction = "claude-haiku-5-5"
     extraction_effort = "medium"
     batch_from = 20     # use the Batch API when this many requests are waiting
+
+    [sync]
+    claude_code = true
+    claude_code_dir = "~/.claude/projects"
+    settle_minutes = 10
+    export_folders = ["~/Downloads"]
+    interval_seconds = 60
 """
 
 from __future__ import annotations
@@ -41,9 +48,20 @@ class ModelsConfig:
 
 
 @dataclass(frozen=True)
+class SyncConfig:
+    claude_code: bool = True
+    claude_code_dir: str = "~/.claude/projects"
+    # Sessions changed in the last few minutes may still be in use; they wait.
+    settle_minutes: int = 10
+    export_folders: tuple[str, ...] = ("~/Downloads",)
+    interval_seconds: int = 60
+
+
+@dataclass(frozen=True)
 class Config:
     search: SearchConfig = SearchConfig()
     models: ModelsConfig = ModelsConfig()
+    sync: SyncConfig = SyncConfig()
 
 
 def config_file() -> Path:
@@ -67,4 +85,11 @@ def load() -> Config:
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path} is not valid TOML: {exc}") from exc
     return Config(search=_section(SearchConfig, data.get("search", {})),
-                  models=_section(ModelsConfig, data.get("models", {})))
+                  models=_section(ModelsConfig, data.get("models", {})),
+                  sync=_sync_section(data.get("sync", {})))
+
+
+def _sync_section(values: dict) -> SyncConfig:
+    if "export_folders" in values:
+        values = {**values, "export_folders": tuple(values["export_folders"])}
+    return _section(SyncConfig, values)

@@ -58,6 +58,43 @@ def _passages_and_vectors(conn: sqlite3.Connection) -> None:
         passages.rebuild(conn, item_id)
 
 
+def _automatic_sources(conn: sqlite3.Connection) -> None:
+    """5: Claude Code sessions as a Source; what automatic syncing has already seen."""
+    # SQLite cannot change a CHECK constraint in place, so the table is rebuilt.
+    for sql in [
+        """CREATE TABLE sources_new (
+               id INTEGER PRIMARY KEY,
+               kind TEXT NOT NULL CHECK (kind IN ('chatgpt', 'claude', 'claude_code', 'notes_folder', 'capture')),
+               label TEXT NOT NULL,
+               location TEXT,
+               created_at TEXT NOT NULL,
+               last_import_at TEXT,
+               UNIQUE (kind, label)
+           )""",
+        "INSERT INTO sources_new SELECT * FROM sources",
+        "DROP TABLE sources",
+        "ALTER TABLE sources_new RENAME TO sources",
+        # Files already read, so unchanged ones are skipped without parsing them.
+        """CREATE TABLE file_state (
+               source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+               path TEXT NOT NULL,
+               size INTEGER NOT NULL,
+               mtime REAL NOT NULL,
+               PRIMARY KEY (source_id, path)
+           )""",
+        # Export zips already imported from a watched folder, by content.
+        """CREATE TABLE imported_files (
+               path TEXT PRIMARY KEY,
+               size INTEGER NOT NULL,
+               mtime REAL NOT NULL,
+               sha256 TEXT NOT NULL,
+               outcome TEXT NOT NULL,
+               at TEXT NOT NULL
+           )""",
+    ]:
+        conn.execute(sql)
+
+
 MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     # 1: raw layer and keyword search
     """
@@ -227,6 +264,7 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
         returned TEXT NOT NULL
     );
     """,
+    _automatic_sources,
 ]
 
 
@@ -249,6 +287,21 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 def migrate(conn: sqlite3.Connection) -> int:
     """Apply pending migrations. Returns the schema version."""
     current = conn.execute("PRAGMA user_version").fetchone()[0]
+    if current >= len(MIGRATIONS):
+        return current
+    # Off while migrating, so rebuilding a table does not cascade-delete what refers to it.
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        _apply(conn, current)
+        broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if broken:
+            raise RuntimeError(f"A database upgrade left {len(broken)} broken references.")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _apply(conn: sqlite3.Connection, current: int) -> None:
     for number, step in enumerate(MIGRATIONS[current:], start=current + 1):
         if isinstance(step, str):
             conn.executescript(f"BEGIN; {step}; PRAGMA user_version = {number}; COMMIT;")
@@ -261,4 +314,3 @@ def migrate(conn: sqlite3.Connection) -> int:
         except BaseException:
             conn.rollback()
             raise
-    return conn.execute("PRAGMA user_version").fetchone()[0]

@@ -33,7 +33,7 @@ SECTIONS = [
     ("idea", "Ideas not yet decided"),
 ]
 PERSONAL = [("preference", "How I like to work"), ("fact", "About me")]
-SOURCE_NAMES = {"chatgpt": "ChatGPT chat", "claude": "Claude chat", "notes_folder": "note", "capture": "capture"}
+SOURCE_NAMES = {"chatgpt": "ChatGPT chat", "claude": "Claude chat", "claude_code": "Claude Code session", "notes_folder": "note", "capture": "capture"}
 
 _INCLUDED = """(k.status IN ('confirmed', 'edited')
                 OR (k.status = 'unreviewed' AND k.confidence = 'high' AND k.asserted_by = 'user'))"""

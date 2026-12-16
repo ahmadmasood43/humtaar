@@ -83,6 +83,7 @@ When you are done: `rm -rf /tmp/humtaar-demo` and `unset HUMTAAR_DATA_DIR`.
 | `humtaar pack <project>` | A cited context pack to give any assistant (`--max-tokens`, `-o file`) |
 | `humtaar mcp` | Run as an MCP server (started by Claude Desktop or Claude Code) |
 | `humtaar access-log` | What connected assistants read and wrote |
+| `humtaar sync` / `humtaar watch` | Import new Claude Code sessions, exports in Downloads and note changes, once or continuously |
 | `humtaar status` | What is imported and where it is stored |
 | `humtaar key set` / `key status` | Store your Anthropic API key in the system keychain |
 
@@ -103,6 +104,44 @@ max_meaning_distance = 0.8   # lower = stricter
 ```
 
 After changing the model, run `humtaar index`.
+
+## Keep it up to date automatically
+
+```bash
+uv run humtaar sync     # once
+uv run humtaar watch    # keep checking every minute until stopped
+```
+
+Each sync:
+
+- **imports your Claude Code sessions** from the files Claude Code keeps on your computer (`~/.claude/projects`). Only what you typed and what Claude wrote back is kept: tool calls, command output, file contents, hidden reasoning and system messages are left out. A session still in use is imported once it has been quiet for 10 minutes;
+- **imports ChatGPT and Claude exports that land in `~/Downloads`**. Neither service offers a way to read your chat history directly, so you still request an export now and then (see above), but you no longer need to import it: click the emailed link and Humtaar picks up the zip. Other zips are recognised and left alone, and a zip is never imported twice;
+- re-reads your notes folders.
+
+To run `watch` whenever you log in on Linux, save this as `~/.config/systemd/user/humtaar.service` (with your path) and run `systemctl --user enable --now humtaar`:
+
+```ini
+[Unit]
+Description=Humtaar sync
+
+[Service]
+ExecStart=uv --directory /path/to/humtaar run humtaar watch
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Change folders or timings in `~/.config/humtaar/config.toml`:
+
+```toml
+[sync]
+claude_code = true
+claude_code_dir = "~/.claude/projects"
+settle_minutes = 10
+export_folders = ["~/Downloads"]
+interval_seconds = 60
+```
 
 ## Find decisions, commitments and open questions
 
