@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from . import claims, extract, llm, projects
+from . import claims, extract, llm, packs, projects
 
 # Replaced in tests with a fake, so tests never call Claude.
 make_client = llm.AnthropicClient
@@ -275,6 +275,36 @@ def cmd_review(args, conn, settings):
           "\nSegments: humtaar segment accept|reject sID --to PROJECT, or move sID --to PROJECT")
 
 
+# ---------------------------------------------------------------- packs and assistants
+
+
+def cmd_pack(args, conn, settings):
+    text = packs.build(conn, args.project, max_tokens=args.max_tokens,
+                       include_unreviewed=not args.reviewed_only)
+    if args.output:
+        from pathlib import Path
+
+        Path(args.output).expanduser().write_text(text, encoding="utf-8")
+        print(f"Wrote {args.output} (about {len(text) // packs.CHARS_PER_TOKEN:,} tokens).")
+    else:
+        print(text, end="")
+
+
+def cmd_mcp(args, conn, settings):
+    conn.close()  # each tool call opens its own connection
+    from . import mcp_server
+
+    mcp_server.main()
+
+
+def cmd_access_log(args, conn, settings):
+    rows = conn.execute("SELECT * FROM access_log ORDER BY id DESC LIMIT ?", (args.limit,)).fetchall()
+    if not rows:
+        print("No assistant has used Humtaar yet.")
+    for r in reversed(rows):
+        print(f"{r['at'][:19].replace('T', ' ')}  {r['tool']}  {r['args_json']}  -> {r['returned'][:100]}")
+
+
 # ---------------------------------------------------------------- parser
 
 
@@ -319,6 +349,20 @@ def add_commands(sub) -> None:
     s.add_argument("--to", dest="project")
     s.add_argument("--none", action="store_true", help="With move: in no project")
     s.set_defaults(func=cmd_segment)
+
+    s = sub.add_parser("pack", help="A cited context pack for one project, to give to any assistant")
+    s.add_argument("project")
+    s.add_argument("--max-tokens", type=int, default=packs.DEFAULT_BUDGET)
+    s.add_argument("--reviewed-only", action="store_true", help="Leave out claims you have not reviewed")
+    s.add_argument("--output", "-o", help="Write to a file instead of printing")
+    s.set_defaults(func=cmd_pack)
+
+    s = sub.add_parser("mcp", help="Run as an MCP server over stdio (started by Claude Desktop or Claude Code)")
+    s.set_defaults(func=cmd_mcp)
+
+    s = sub.add_parser("access-log", help="What connected assistants have read or written")
+    s.add_argument("--limit", type=int, default=50)
+    s.set_defaults(func=cmd_access_log)
 
     s = sub.add_parser("review", help="What needs your judgement, most important first")
     s.add_argument("--limit", type=int, default=30)

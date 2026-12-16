@@ -214,6 +214,19 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
         dismissed_at TEXT NOT NULL
     );
     """,
+    # 4: assistants connected over MCP. What they propose is marked; what they read is logged.
+    """
+    ALTER TABLE claims ADD COLUMN origin TEXT NOT NULL DEFAULT 'extraction'
+        CHECK (origin IN ('extraction', 'assistant_proposal'));
+
+    CREATE TABLE access_log (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        args_json TEXT NOT NULL,
+        returned TEXT NOT NULL
+    );
+    """,
 ]
 
 

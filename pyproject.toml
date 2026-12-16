@@ -9,6 +9,7 @@ dependencies = [
     "anthropic>=2.21.0",
     "fastembed>=0.10.0",
     "keyring",
+    "mcp>=2.3.0",
     "platformdirs",
     "pypdf",
     "sqlite-vec>=0.1.9",

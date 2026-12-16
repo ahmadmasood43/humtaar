@@ -165,6 +165,10 @@ def inbox(conn: sqlite3.Connection, limit: int = 30) -> tuple[list[Entry], int]:
         entries.append(Entry("segment", f"s{r['id']}", f"belongs to {r['name']}?",
                              r["topic"] or r["summary"], f'from "{r["title"]}"'))
     add_claims(conn.execute(
+        """SELECT k.* FROM claims k WHERE k.status = 'unreviewed' AND k.origin = 'assistant_proposal'
+           ORDER BY k.id"""),
+        "claim", "proposed by an assistant")
+    add_claims(conn.execute(
         """SELECT k.* FROM claims k WHERE k.status = 'unreviewed' AND k.confidence != 'high'
            ORDER BY k.confidence = 'low' DESC, k.id"""),
         "claim", lambda r: f"{r['confidence']} confidence")

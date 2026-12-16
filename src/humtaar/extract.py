@@ -125,11 +125,11 @@ class Work:
         return sum(len(u.text) for u in self.units[self.first:self.last + 1])
 
 
-def _windows(all_units: list[Unit], start: int) -> list[tuple[int, int]]:
+def _windows(all_units: list[Unit], start: int, max_chars: int = MAX_WINDOW_CHARS) -> list[tuple[int, int]]:
     out, first, size = [], start, 0
     for u in all_units[start:]:
-        length = min(len(u.text), MAX_WINDOW_CHARS)
-        if u.index > first and size + length > MAX_WINDOW_CHARS:
+        length = min(len(u.text), max_chars)
+        if u.index > first and size + length > max_chars:
             out.append((first, u.index - 1))
             first, size = u.index, 0
         size += length
@@ -146,7 +146,8 @@ def _only_grew(conn: sqlite3.Connection, old_version: int, new_units: list[Unit]
     return all(a.text == b.text and a.part == b.part for a, b in zip(old_units[:done], new_units[:done]))
 
 
-def plan(conn: sqlite3.Connection, *, item_ids: list[int] | None = None) -> list[Work]:
+def plan(conn: sqlite3.Connection, *, item_ids: list[int] | None = None,
+         max_window_chars: int = MAX_WINDOW_CHARS) -> list[Work]:
     """Every window of every Item whose current Version is not fully extracted."""
     rows = conn.execute(
         """SELECT i.id, i.current_version_id, v.title, s.kind AS source_kind,
@@ -177,7 +178,7 @@ def plan(conn: sqlite3.Connection, *, item_ids: list[int] | None = None) -> list
             continue
         topics = [t["topic"] for t in conn.execute(
             "SELECT topic FROM segments WHERE item_id = ? ORDER BY first_unit", (r["id"],))] if start else []
-        for first, last in _windows(all_units, start):
+        for first, last in _windows(all_units, start, max_window_chars):
             work.append(Work(r["id"], r["current_version_id"], r["title"], r["source_kind"],
                              all_units, first, last, topics))
     return work
@@ -390,7 +391,7 @@ class Report:
             setattr(self.applied, name, getattr(self.applied, name) + getattr(a, name))
 
 
-def _new_run(conn, w: Work, model: str, status: str, batch_id: str | None = None) -> int:
+def new_run(conn, w: Work, model: str, status: str, batch_id: str | None = None) -> int:
     return conn.execute(
         """INSERT INTO extraction_runs (item_id, version_id, first_unit, last_unit, model,
                                         prompt_version, status, batch_id, created_at)
@@ -399,7 +400,7 @@ def _new_run(conn, w: Work, model: str, status: str, batch_id: str | None = None
     ).lastrowid
 
 
-def _finish(conn, run_id: int, result: llm.Result, report: Report) -> None:
+def finish(conn, run_id: int, result: llm.Result, report: Report) -> None:
     """Record one result. Results for a Version that has since changed are discarded."""
     report.input_tokens += result.input_tokens
     report.output_tokens += result.output_tokens
@@ -443,8 +444,8 @@ def run_now(conn, client: llm.ModelClient, work: list[Work], model: str, effort:
         for results in pool.map(one_item, by_item.values()):
             for w, result in results:
                 with conn:
-                    run_id = _new_run(conn, w, model, "submitted")
-                _finish(conn, run_id, result, report)
+                    run_id = new_run(conn, w, model, "submitted")
+                finish(conn, run_id, result, report)
     return report
 
 
@@ -455,7 +456,7 @@ def submit_batch(conn, client: llm.ModelClient, work: list[Work], model: str, ef
         first_windows.setdefault(w.item_id, w)
     project_list = projects.active(conn)
     with conn:
-        run_ids = [(w, _new_run(conn, w, model, "submitted")) for w in first_windows.values()]
+        run_ids = [(w, new_run(conn, w, model, "submitted")) for w in first_windows.values()]
     try:
         batch_id = client.submit_batch([request_for(w, rid, model, effort, project_list) for w, rid in run_ids])
     except BaseException:
@@ -483,7 +484,7 @@ def collect_batches(conn, client: llm.ModelClient) -> tuple[Report, int]:
             run_id = int(result.custom_id.removeprefix("run-"))
             seen.add(run_id)
             report.requests += 1
-            _finish(conn, run_id, result, report)
+            finish(conn, run_id, result, report)
         with conn:  # requests the batch never answered count as failed; they will be retried
             for r in conn.execute("SELECT id FROM extraction_runs WHERE batch_id = ? AND status = 'submitted'",
                                   (batch_id,)).fetchall():

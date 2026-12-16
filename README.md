@@ -4,7 +4,7 @@
 
 Humtaar (from the Urdu *hum*, together, and *taar*, thread) gathers your AI conversations, notes and files in one private place on your computer, so you can find what you discussed and, soon, hand any assistant the context of a project without explaining it again.
 
-> **Status:** early development (milestone 3). Importing, capture, search by keyword and meaning, and finding decisions, commitments and open questions per project all work. Project context packs, a local MCP server for assistants and a web UI are next.
+> **Status:** early development (milestone 4). Importing, capture, search by keyword and meaning, finding decisions and commitments per project, context packs, and an MCP server for Claude and other assistants all work. A web UI is next.
 
 ## Private by design
 
@@ -80,6 +80,9 @@ When you are done: `rm -rf /tmp/humtaar-demo` and `unset HUMTAAR_DATA_DIR`.
 | `humtaar claim show\|confirm\|reject\|edit\|keep <cID>` | Look at or review one claim |
 | `humtaar segment show\|move\|accept\|reject <sID>` | Change which project a segment belongs to |
 | `humtaar review` | What needs your judgement |
+| `humtaar pack <project>` | A cited context pack to give any assistant (`--max-tokens`, `-o file`) |
+| `humtaar mcp` | Run as an MCP server (started by Claude Desktop or Claude Code) |
+| `humtaar access-log` | What connected assistants read and wrote |
 | `humtaar status` | What is imported and where it is stored |
 | `humtaar key set` / `key status` | Store your Anthropic API key in the system keychain |
 
@@ -142,6 +145,55 @@ Once you have projects, new extractions assign segments to them: clear matches a
 4. claims Humtaar is less sure about.
 
 Act on them with `humtaar claim confirm|reject|edit c12`, `humtaar claim keep c12` (still true despite the change), and `humtaar segment accept|reject s5 --to PROJECT`.
+
+## Give your context to any assistant
+
+### As a context pack
+
+```bash
+uv run humtaar pack Trailhead               # print it; paste it into any chat
+uv run humtaar pack Trailhead -o pack.md --max-tokens 2000
+```
+
+A pack lists the project's decisions, constraints, commitments, open questions and progress, then your general working preferences, each with a numbered source quote. It includes claims you confirmed or edited, plus high-confidence things you said yourself (marked *unreviewed*); it never includes suggestions only an assistant made, lower-confidence claims, or claims whose source text has changed. Building a pack calls no model and costs nothing.
+
+### Connected to Claude (MCP)
+
+Humtaar runs as a local MCP server: the assistant app starts it on your computer and talks to it directly. No network port is opened.
+
+**Claude Code:**
+
+```bash
+claude mcp add humtaar --scope user -- uv --directory /path/to/humtaar run humtaar mcp
+```
+
+**Claude Desktop:** Settings → Developer → Edit Config, and add:
+
+```json
+{
+  "mcpServers": {
+    "humtaar": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/humtaar", "run", "humtaar", "mcp"]
+    }
+  }
+}
+```
+
+Replace `/path/to/humtaar` with where you cloned this repository, then restart the app. Claude can then:
+
+- read a project's context pack, search your history, and open an item (`get_context_pack`, `search`, `get_item`, `list_projects`, `list_claims`);
+- save a note, or propose a claim backed by an exact quote (`capture_note`, `propose_claim`). Proposals wait in `humtaar review`; Claude cannot confirm anything for you.
+
+Every read and write is recorded: `humtaar access-log`.
+
+### Use your Claude subscription instead of an API key
+
+With Humtaar connected to Claude Desktop or Claude Code, you can let Claude do the extraction itself, within your plan's usage limits:
+
+> Process my Humtaar extraction queue.
+
+Claude takes each waiting item (`extraction_queue`, `get_extraction_task`), reads it, and sends back segments and claims (`submit_extraction`). Humtaar checks every quote against your original exactly as it does for `humtaar extract`, and everything stays unreviewed until you look at it. This is slower than the API and uses your plan's limits, so it suits keeping up with new chats; for a first import of a long history, `humtaar extract` with the Batch API is quicker and costs a few dollars.
 
 ## What gets imported from chat exports
 
