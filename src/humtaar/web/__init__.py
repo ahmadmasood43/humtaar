@@ -29,7 +29,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .. import claims, library, packs, projects
+from .. import claims, library, links, packs, projects
 from .. import search as search_mod
 from ..packs import SECTIONS
 from ..search import Hit
@@ -209,7 +209,8 @@ class App:
             f"""SELECT s.*, (SELECT group_concat(p.name, ', ') FROM segment_projects sp
                              JOIN projects p ON p.id = sp.project_id
                              WHERE sp.segment_id = s.id AND sp.status IN {projects.ACTIVE}) AS projects,
-                       (SELECT count(*) FROM claims k WHERE k.segment_id = s.id AND k.status != 'rejected') AS n_claims
+                       (SELECT count(*) FROM claims k WHERE k.segment_id = s.id
+                                AND k.status NOT IN ('rejected', 'merged', 'superseded')) AS n_claims
                 FROM segments s WHERE s.version_id = ? ORDER BY s.first_unit""",
             (data["version"]["id"],)).fetchall()
         cited = {r["part"] for r in conn.execute(
@@ -224,6 +225,8 @@ class App:
         for e in entries:
             if e.kind == "segment":
                 rows.append(("segment", self._segment(conn, int(e.ref[1:])), e))
+            elif e.kind == "link":
+                rows.append(("link", links.link_view(conn, int(e.ref[1:])), e))
             else:
                 rows.append(("claim", self._claim_row(conn, int(e.ref[1:])), e))
         return self.page("review.html", rows=rows, total=total)
@@ -249,7 +252,25 @@ class App:
     def claim(self, request, conn):
         data = claims.get(conn, request.path_params["claim_id"])
         row = self._claim_row(conn, data["claim"]["id"])
-        return self.page("claim.html", data=data, claim=row)
+        by = self._claim_row(conn, row["replaced_by"]) if row["replaced_by"] else None
+        return self.page("claim.html", data=data, claim=row, by=by, replaced=links.replaced(conn, row["id"]))
+
+    def link_decide(self, request, conn, form):
+        link_id = request.path_params["link_id"]
+        action = str(form.get("action", ""))
+        with conn:
+            if action == "settle":
+                links.settle(conn, link_id)
+            elif action == "dismiss":
+                links.dismiss(conn, link_id)
+            elif action == "merge":
+                links.merge(conn, link_id, _int(form.get("keep"), 0))
+            else:
+                raise ValueError(f"Unknown action {action}")
+        if _fragment(request):
+            return self.page("_link.html", link=links.link_view(conn, link_id), done=action,
+                             here=_next(form, "/review"))
+        return RedirectResponse(_next(form, "/review"), 303)
 
     def claim_review(self, request, conn, form):
         claim_id = request.path_params["claim_id"]
@@ -259,6 +280,9 @@ class App:
                 claims.keep_despite_change(conn, claim_id)
             else:
                 claims.review(conn, claim_id, action, str(form.get("text") or "") or None)
+        if _fragment(request) and form.get("link"):  # undone from a link row: show the pair again
+            return self.page("_link.html", link=links.link_view(conn, _int(form.get("link"), 0)),
+                             here=_next(form, "/review"))
         if _fragment(request):
             return self.page("_claim.html", claim=self._claim_row(conn, claim_id), done=action,
                              here=_next(form, f"/claims/{claim_id}"))
@@ -357,6 +381,7 @@ def create_app(connect: Callable[[], sqlite3.Connection], *, token: str, hosts: 
         Route("/claims/{claim_id:int}", a.run(a.claim)),
         Route("/claims/{claim_id:int}/review", a.run_form(a.claim_review), methods=["POST"]),
         Route("/segments/{segment_id:int}/decide", a.run_form(a.segment_decide), methods=["POST"]),
+        Route("/links/{link_id:int}/decide", a.run_form(a.link_decide), methods=["POST"]),
         Route("/projects", a.run(a.project_list)),
         Route("/projects", a.run_form(a.project_add), methods=["POST"]),
         Route("/candidates", a.run_form(a.candidate), methods=["POST"]),

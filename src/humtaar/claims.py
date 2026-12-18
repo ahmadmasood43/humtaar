@@ -9,6 +9,9 @@ from .db import now
 from .projects import ACTIVE
 
 # A Claim is stale when none of its Citations still holds in its Item's current Version.
+# No longer standing on its own: the User rejected it, or another Claim now stands for it.
+RETIRED = "('rejected', 'merged', 'superseded')"
+
 _IS_STALE = "NOT EXISTS (SELECT 1 FROM citations c WHERE c.claim_id = k.id AND c.stale = 0)"
 
 
@@ -48,7 +51,7 @@ def listing(conn: sqlite3.Connection, *, project: str | None = None, personal: b
         where.append(f"k.type IN ({','.join('?' * len(types))})")
         args += types
     if not include_rejected:
-        where.append("k.status != 'rejected'")
+        where.append(f"k.status NOT IN {RETIRED}")
     if where:
         sql.append("WHERE " + " AND ".join(where))
     sql.append("ORDER BY coalesce(k.valid_at, k.recorded_at) DESC, k.id DESC LIMIT ?")
@@ -57,8 +60,17 @@ def listing(conn: sqlite3.Connection, *, project: str | None = None, personal: b
 
 
 def review(conn: sqlite3.Connection, claim_id: int, action: str, text: str | None = None) -> None:
-    """confirm, reject, edit (with new text) or reset a Claim to unreviewed."""
-    get(conn, claim_id)
+    """confirm, reject, edit (with new text) or reset a Claim to unreviewed.
+
+    A merged or superseded Claim that is reviewed stands on its own again, and the link
+    that retired it goes back to the Review inbox.
+    """
+    before = get(conn, claim_id)["claim"]
+    if before["status"] in ("merged", "superseded"):
+        conn.execute("UPDATE claims SET replaced_by = NULL WHERE id = ?", (claim_id,))
+        conn.execute(
+            """UPDATE claim_links SET status = 'suggested', decided_at = NULL
+               WHERE status = 'accepted' AND (older_id = ? OR newer_id = ?)""", (claim_id, claim_id))
     if action == "edit":
         if not text or not text.strip():
             raise ValueError("Give the corrected text")
@@ -148,8 +160,16 @@ def inbox(conn: sqlite3.Connection, limit: int = 30) -> tuple[list[Entry], int]:
                                  r["text"], f"{r['type'].replace('_', ' ')}, {r['confidence']} confidence"))
 
     add_claims(conn.execute(
-        f"SELECT k.* FROM claims k WHERE k.status != 'rejected' AND {_IS_STALE} ORDER BY k.id"),
+        f"SELECT k.* FROM claims k WHERE k.status NOT IN {RETIRED} AND {_IS_STALE} ORDER BY k.id"),
         "stale", "its quoted text changed in the source")
+    for r in conn.execute(
+        f"""SELECT l.id, l.relation, l.reason, o.text AS o_text, n.text AS n_text
+            FROM claim_links l JOIN claims o ON o.id = l.older_id JOIN claims n ON n.id = l.newer_id
+            WHERE l.status = 'suggested' AND o.status NOT IN {RETIRED} AND n.status NOT IN {RETIRED}
+            ORDER BY l.relation = 'settles' DESC, l.distance"""):
+        reason = ("a newer claim may settle this one" if r["relation"] == "settles"
+                  else "these two may say the same thing")
+        entries.append(Entry("link", f"l{r['id']}", reason, r["o_text"], r["n_text"]))
     add_claims(conn.execute(
         f"""SELECT DISTINCT k.*, p.name AS project FROM claims k
             JOIN segment_projects sp ON sp.segment_id = k.segment_id AND sp.status IN {ACTIVE}

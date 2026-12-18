@@ -8,6 +8,7 @@
 <div class="entry">
   <p class="why">{{ e.reason }}</p>
   {% if kind == "segment" %}{% with seg=obj, here="/review" %}{% include "_segment.html" %}{% endwith %}
+  {% elif kind == "link" %}{% with link=obj, here="/review" %}{% include "_link.html" %}{% endwith %}
   {% else %}{% with claim=obj, here="/review" %}{% include "_claim.html" %}{% endwith %}{% endif %}
 </div>
 {% endfor %}

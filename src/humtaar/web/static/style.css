@@ -87,3 +87,12 @@ table.list th, table.list td { text-align: left; padding: .45rem .5rem; border-b
              margin: .6rem 0; display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 .candidate p { flex-basis: 100%; margin: 0; }
 .timeline li { border-left: 2px solid var(--line); padding-left: .6rem; }
+.link { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+        border-radius: 6px; padding: .6rem .9rem; margin: .5rem 0; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+@media (max-width: 800px) { .pair { grid-template-columns: 1fr; } }
+.pair .side p { margin: .2rem 0; }
+.pair .label { font-size: .82rem; color: var(--muted); }
+.pair .retired { opacity: .65; }
+.claim.st-merged, .claim.st-superseded { border-left-color: var(--muted); opacity: .75; }
+.tag.merged, .tag.superseded { color: var(--muted); }

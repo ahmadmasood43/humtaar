@@ -95,6 +95,75 @@ def _automatic_sources(conn: sqlite3.Connection) -> None:
         conn.execute(sql)
 
 
+def _claim_links(conn: sqlite3.Connection) -> None:
+    """6: Claims can be merged into or superseded by another; candidate links between Claims."""
+    for sql in [
+        # The trigger's body names claims; drop it while the table is swapped.
+        "DROP TRIGGER citations_ad",
+        """CREATE TABLE claims_new (
+               id INTEGER PRIMARY KEY,
+               segment_id INTEGER REFERENCES segments(id) ON DELETE SET NULL,
+               type TEXT NOT NULL CHECK (type IN ('decision', 'open_question', 'constraint', 'preference',
+                                                  'commitment', 'progress', 'idea', 'fact')),
+               scope TEXT NOT NULL CHECK (scope IN ('project', 'personal')),
+               text TEXT NOT NULL,
+               model_text TEXT NOT NULL,
+               asserted_by TEXT NOT NULL CHECK (asserted_by IN ('user', 'assistant_accepted', 'assistant_unconfirmed')),
+               confidence TEXT NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
+               status TEXT NOT NULL DEFAULT 'unreviewed'
+                   CHECK (status IN ('unreviewed', 'confirmed', 'edited', 'rejected', 'merged', 'superseded')),
+               valid_at TEXT,
+               recorded_at TEXT NOT NULL,
+               reviewed_at TEXT,
+               run_id INTEGER REFERENCES extraction_runs(id) ON DELETE SET NULL,
+               origin TEXT NOT NULL DEFAULT 'extraction' CHECK (origin IN ('extraction', 'assistant_proposal')),
+               -- set with status merged or superseded: the Claim that now stands for this one
+               replaced_by INTEGER REFERENCES claims(id)
+           )""",
+        """INSERT INTO claims_new (id, segment_id, type, scope, text, model_text, asserted_by, confidence,
+                                  status, valid_at, recorded_at, reviewed_at, run_id, origin)
+           SELECT id, segment_id, type, scope, text, model_text, asserted_by, confidence,
+                  status, valid_at, recorded_at, reviewed_at, run_id, origin FROM claims""",
+        "DROP TABLE claims",
+        "ALTER TABLE claims_new RENAME TO claims",
+        "CREATE INDEX claims_segment ON claims(segment_id)",
+        "CREATE INDEX claims_replaced_by ON claims(replaced_by)",
+        """CREATE TRIGGER citations_ad AFTER DELETE ON citations BEGIN
+               DELETE FROM claims WHERE id = old.claim_id
+                   AND NOT EXISTS (SELECT 1 FROM citations WHERE claim_id = old.claim_id);
+           END""",
+        # If the Claim that replaced others goes, they stand again and wait for review.
+        """CREATE TRIGGER claims_ad AFTER DELETE ON claims BEGIN
+               UPDATE claims SET status = 'unreviewed', replaced_by = NULL, reviewed_at = NULL
+               WHERE replaced_by = old.id;
+           END""",
+        # One meaning vector per Claim, for finding Claims that say the same or related things.
+        """CREATE TABLE claim_vectors (
+               claim_id INTEGER PRIMARY KEY REFERENCES claims(id) ON DELETE CASCADE,
+               model TEXT NOT NULL,
+               text_hash TEXT NOT NULL,
+               vector BLOB NOT NULL
+           )""",
+        # Pairs of Claims that may be duplicates, or where the newer one settles the older one.
+        """CREATE TABLE claim_links (
+               id INTEGER PRIMARY KEY,
+               older_id INTEGER NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+               newer_id INTEGER NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+               distance REAL NOT NULL,
+               status TEXT NOT NULL DEFAULT 'candidate'
+                   CHECK (status IN ('candidate', 'suggested', 'unrelated', 'accepted', 'dismissed')),
+               relation TEXT CHECK (relation IN ('duplicate', 'settles', 'related')),
+               reason TEXT NOT NULL DEFAULT '',
+               judged_by TEXT,
+               created_at TEXT NOT NULL,
+               decided_at TEXT,
+               UNIQUE (older_id, newer_id)
+           )""",
+        "CREATE INDEX claim_links_status ON claim_links(status)",
+    ]:
+        conn.execute(sql)
+
+
 MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     # 1: raw layer and keyword search
     """
@@ -265,6 +334,7 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     );
     """,
     _automatic_sources,
+    _claim_links,
 ]
 
 

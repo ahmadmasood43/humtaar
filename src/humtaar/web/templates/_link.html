@@ -1,0 +1,45 @@
+{% set here = here | default("/review") %}
+{% set settles = link.relation == "settles" %}
+<article class="link" id="l{{ link.id }}">
+  <div class="pair">
+    <div class="side{% if link.o_status in ('merged', 'superseded') %} retired{% endif %}">
+      <p class="label">Older · <a href="/claims/{{ link.older_id }}">c{{ link.older_id }}</a> · {{ link.o_type | words }} · {{ link.o_at | day }}
+        {% if link.o_status in ('merged', 'superseded') %}<span class="tag stale">{{ link.o_status }}</span>{% endif %}</p>
+      <p>{{ link.o_text }}</p>
+    </div>
+    <div class="side{% if link.n_status in ('merged', 'superseded') %} retired{% endif %}">
+      <p class="label">Newer · <a href="/claims/{{ link.newer_id }}">c{{ link.newer_id }}</a> · {{ link.n_type | words }} · {{ link.n_at | day }}
+        {% if link.n_status in ('merged', 'superseded') %}<span class="tag stale">{{ link.n_status }}</span>{% endif %}</p>
+      <p>{{ link.n_text }}</p>
+    </div>
+  </div>
+  {% if link.reason %}<p class="meta">Why: {{ link.reason }}{% if link.judged_by %} ({{ link.judged_by }}){% endif %}</p>{% endif %}
+  {% if link.status == "suggested" %}
+  <div class="actions">
+    {% if settles %}
+    {% set choices = [("settle", none, "Yes, the newer one settles it"), ("dismiss", none, "No, both still stand")] %}
+    {% else %}
+    {% set choices = [("merge", link.older_id, "Same thing: keep the older wording"), ("merge", link.newer_id, "Same thing: keep the newer wording"), ("dismiss", none, "They're different")] %}
+    {% endif %}
+    {% for action, keep, label in choices %}
+    <form method="post" action="/links/{{ link.id }}/decide" data-swap="#l{{ link.id }}">
+      <input type="hidden" name="action" value="{{ action }}">{% if keep %}<input type="hidden" name="keep" value="{{ keep }}">{% endif %}
+      <input type="hidden" name="next" value="{{ here }}">
+      <button class="{{ 'reject' if action == 'dismiss' else 'confirm' }}">{{ label }}</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% elif link.status == "accepted" %}
+  {% set retired = link.older_id if link.o_status in ('merged', 'superseded') else link.newer_id %}
+  <p class="done">{% if done %}Saved. {% endif %}c{{ retired }} is {{ link.o_status if retired == link.older_id else link.n_status }}; it leaves context packs but stays in your library.</p>
+  <div class="actions">
+    <form method="post" action="/claims/{{ retired }}/review" data-swap="#l{{ link.id }}">
+      <input type="hidden" name="action" value="reset"><input type="hidden" name="link" value="{{ link.id }}">
+      <input type="hidden" name="next" value="{{ here }}">
+      <button class="quiet">Undo</button>
+    </form>
+  </div>
+  {% elif link.status == "dismissed" %}
+  <p class="done">{% if done %}Saved. {% endif %}Both stand; this pair won't be suggested again.</p>
+  {% endif %}
+</article>

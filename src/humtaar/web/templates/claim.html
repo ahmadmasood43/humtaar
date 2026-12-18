@@ -4,6 +4,9 @@
 {% block main %}
 <h1>Claim c{{ k.id }}</h1>
 {% with here="/claims/" ~ k.id %}{% include "_claim.html" %}{% endwith %}
+{% if by %}<p class="note">This claim was {{ claim.status }} {{ "into" if claim.status == "merged" else "by" }} <a href="/claims/{{ by.id }}">c{{ by.id }}</a>: {{ by.text }}</p>{% endif %}
+{% if replaced %}<h2>It replaces</h2>
+<ul class="plain">{% for r in replaced %}<li><a href="/claims/{{ r.id }}">c{{ r.id }}</a> ({{ r.status }}, {{ r.type | words }}, {{ r.valid_at | day }}): {{ r.text }}</li>{% endfor %}</ul>{% endif %}
 {% if k.text != k.model_text %}<p class="meta">Originally extracted as: {{ k.model_text }}</p>{% endif %}
 <p class="meta">Projects: {% for p in data.projects %}<a href="/projects/{{ p | q }}">{{ p }}</a>{{ ", " if not loop.last }}{% else %}none{% endfor %}</p>
 <h2>Where it comes from</h2>

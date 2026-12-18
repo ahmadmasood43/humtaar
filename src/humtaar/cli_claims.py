@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from . import claims, extract, llm, packs, projects
+from . import claims, embeddings, extract, links, llm, packs, projects
 
 # Replaced in tests with a fake, so tests never call Claude.
 make_client = llm.AnthropicClient
@@ -217,6 +217,11 @@ def cmd_claim(args, conn, settings):
             print(f"  originally: {k['model_text']}")
         print(f"  projects: {', '.join(data['projects']) or 'none'}"
               f"   said by: {k['asserted_by'].replace('_', ' ')}   when: {(k['valid_at'] or '?')[:10]}")
+        if k["replaced_by"]:
+            print(f"  {k['status']} {'into' if k['status'] == 'merged' else 'by'} c{k['replaced_by']}"
+                  f"   undo: humtaar claim reset c{k['id']}")
+        for r in links.replaced(conn, k["id"]):
+            print(f"  replaces c{r['id']} ({r['status']}): {r['text']}")
         for c in data["citations"]:
             where = f"message {c['part'] + 1}" if c["part"] >= 0 else "text"
             state = "text no longer in the current version" if c["stale"] else (
@@ -268,11 +273,76 @@ def cmd_review(args, conn, settings):
     for e in entries:
         print(f"{e.ref:>6}  {e.reason}: {e.text}")
         if e.detail:
-            print(f"        {e.detail}")
+            print(f"        {'newer: ' if e.kind == 'link' else ''}{e.detail}")
     if total > len(entries):
         print(f"\n…and {total - len(entries)} more (--limit).")
     print("\nClaims: humtaar claim confirm|reject|edit|keep cID   Details: humtaar claim show cID"
-          "\nSegments: humtaar segment accept|reject sID --to PROJECT, or move sID --to PROJECT")
+          "\nSegments: humtaar segment accept|reject sID --to PROJECT, or move sID --to PROJECT"
+          "\nLinks: humtaar link settle|dismiss lID, or merge lID --keep cID   Details: humtaar link show lID")
+
+
+# ---------------------------------------------------------------- keeping claims current
+
+
+def cmd_links(args, conn, settings):
+    embedder = embeddings.default_embedder(settings.search)
+    if embedder is None:
+        raise ValueError("Finding related claims needs meaning search, which is turned off in your config.")
+    found = links.find(conn, embedder)
+    print(f"Compared {found.compared:,} pairs of claims; {found.new_candidates} new pair(s) close enough to check.")
+    model = settings.models.extraction
+    n_requests, tokens, usd = links.estimate(conn, model)
+    waiting = len(links.waiting(conn))
+    if args.check and waiting:
+        print(f"{waiting} pair(s) to check with {model}: {n_requests} request(s), about {tokens:,} input tokens, "
+              f"{_usd(usd)}.")
+        if (usd is None or usd > CONFIRM_ABOVE_USD) and not args.yes:
+            if input("The claims' text goes to Anthropic with your key. Continue? [y/N] ").strip().lower() \
+                    not in ("y", "yes"):
+                print("Cancelled.")
+                return
+        report = links.judge_with_model(conn, make_client(), model)
+        print(f"Checked {report.judged}: {report.suggested} need your decision.")
+        for err in report.errors:
+            print(f"  A request failed: {err}", file=sys.stderr)
+        spent = llm.cost(model, report.input_tokens, report.output_tokens)
+        if spent is not None:
+            print(f"Cost: about ${spent:.3f}.")
+    elif waiting:
+        print(f"{waiting} pair(s) wait to be checked: `humtaar links --check` with your key "
+              f"({_usd(usd)} with {model}), or ask a connected assistant to process the link queue.")
+    c = links.counts(conn)
+    if c["suggested"]:
+        print(f"{c['suggested']} wait for your decision: humtaar review")
+
+
+def _print_link(v: dict) -> None:
+    kind = "may settle" if v["relation"] == "settles" else "may duplicate"
+    print(f"l{v['id']}  newer c{v['newer_id']} {kind} older c{v['older_id']}  ({v['status']})")
+    print(f"  older c{v['older_id']} {v['o_type'].replace('_', ' ')}, {(v['o_at'] or '?')[:10]} [{v['o_status']}]: "
+          f"{v['o_text']}")
+    print(f"  newer c{v['newer_id']} {v['n_type'].replace('_', ' ')}, {(v['n_at'] or '?')[:10]} [{v['n_status']}]: "
+          f"{v['n_text']}")
+    if v["reason"]:
+        print(f"  why: {v['reason']}")
+
+
+def cmd_link(args, conn, settings):
+    link_id = _ref(args.id, "l")
+    if args.action == "show":
+        _print_link(links.link_view(conn, link_id))
+        return
+    with conn:
+        if args.action == "settle":
+            links.settle(conn, link_id)
+        elif args.action == "dismiss":
+            links.dismiss(conn, link_id)
+        else:
+            if not args.keep:
+                link = links.get(conn, link_id)
+                raise ValueError(f"Say which to keep: --keep c{link['older_id']} or --keep c{link['newer_id']}")
+            links.merge(conn, link_id, _ref(args.keep, "c"))
+    print("Done. Undo with: humtaar claim reset cID (the claim that was retired).")
 
 
 # ---------------------------------------------------------------- packs and assistants
@@ -363,6 +433,17 @@ def add_commands(sub) -> None:
     s = sub.add_parser("access-log", help="What connected assistants have read or written")
     s.add_argument("--limit", type=int, default=50)
     s.set_defaults(func=cmd_access_log)
+
+    s = sub.add_parser("links", help="Find claims that repeat each other, or that a newer claim settles")
+    s.add_argument("--check", action="store_true", help="Check the pairs found with Claude, using your key")
+    s.add_argument("--yes", action="store_true", help="Do not ask before sending")
+    s.set_defaults(func=cmd_links)
+
+    s = sub.add_parser("link", help="Decide on one pair: merge duplicates, settle, or dismiss")
+    s.add_argument("action", choices=["show", "merge", "settle", "dismiss"])
+    s.add_argument("id", help="e.g. l3")
+    s.add_argument("--keep", help="With merge: the claim to keep, e.g. c12")
+    s.set_defaults(func=cmd_link)
 
     s = sub.add_parser("review", help="What needs your judgement, most important first")
     s.add_argument("--limit", type=int, default=30)

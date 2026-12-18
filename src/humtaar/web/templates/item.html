@@ -7,7 +7,7 @@
   · version {{ ver.number }} of {{ data.n_versions }}
   {% if data.n_versions > 1 %}{% for n in range(1, data.n_versions + 1) if n != ver.number %} · <a href="/items/{{ item.id }}?v={{ n }}">version {{ n }}</a>{% endfor %}{% endif %}
   {% if item.status != "active" %}<span class="tag stale">{{ item.status }}</span>{% endif %}</p>
-{% if ver.url %}<p><a href="{{ ver.url }}" rel="noreferrer noopener" target="_blank">{{ ver.url }}</a></p>{% endif %}
+{% if ver.uri and ver.uri.startswith(("http://", "https://")) %}<p><a href="{{ ver.uri }}" rel="noreferrer noopener" target="_blank">{{ ver.uri }}</a></p>{% endif %}
 <div class="conversation">
 {% for m in data.messages %}
   {% if m.seq in starts %}{% set s = starts[m.seq] %}

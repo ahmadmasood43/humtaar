@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from . import claims, extract, library, packs, projects, quotes, search, units
+from . import claims, extract, library, links, packs, projects, quotes, search, units
 from .db import now
 
 # Smaller than API windows: the text arrives as a tool result in the Assistant's context.
@@ -203,3 +203,31 @@ def submit_extraction(conn, item_id: int, version_id: int, first_unit: int, last
               "more_parts_of_this_item": len(remaining)}
     _log(conn, "submit_extraction", {"item_id": item_id, "first_unit": first_unit}, result)
     return result
+
+
+# ---------------------------------------------------------------- keeping claims current, by the Assistant
+
+LINK_BATCH = 25
+
+
+def link_queue(conn, embedder=None, limit: int = LINK_BATCH) -> dict:
+    """Pairs of Claims to judge: duplicate, settles or related. Finds new pairs first."""
+    if embedder is not None:
+        links.find(conn, embedder)
+    pairs = links.waiting(conn, limit=max(1, min(int(limit), 50)))
+    _log(conn, "link_queue", {"limit": limit}, [p["id"] for p in pairs])
+    return {
+        "waiting_pairs": len(links.waiting(conn)),
+        "instructions": links.JUDGE_SYSTEM + "\n\nReply by calling submit_link_verdicts with one verdict "
+                        "per pair: {pair, relation, reason}, using the pair numbers shown.",
+        "pairs": links.render_pairs(pairs) if pairs else "",
+        "pair_ids": [p["id"] for p in pairs],
+    }
+
+
+def submit_link_verdicts(conn, verdicts: list[dict]) -> dict:
+    """Store verdicts. Duplicates and settled pairs go to the User's Review inbox; nothing is merged."""
+    report = links.apply_verdicts(conn, verdicts, ASSISTANT_MODEL)
+    _log(conn, "submit_link_verdicts", {"n": len(verdicts)}, {"judged": report.judged})
+    return {"judged": report.judged, "for_review": report.suggested, "skipped": report.skipped,
+            "still_waiting": len(links.waiting(conn))}

@@ -4,7 +4,7 @@
 
 Humtaar (from the Urdu *hum*, together, and *taar*, thread) gathers your AI conversations, notes and files in one private place on your computer, so you can find what you discussed and, soon, hand any assistant the context of a project without explaining it again.
 
-> **Status:** early development (milestone 4). Importing, capture, search by keyword and meaning, finding decisions and commitments per project, context packs, and an MCP server for Claude and other assistants all work. A web UI is next.
+> **Status:** early development (milestone 6). Importing, capture, search by keyword and meaning, finding decisions and commitments per project, keeping them current, context packs, an MCP server for Claude and other assistants, and a web interface all work.
 
 ## Private by design
 
@@ -80,6 +80,8 @@ When you are done: `rm -rf /tmp/humtaar-demo` and `unset HUMTAAR_DATA_DIR`.
 | `humtaar claim show\|confirm\|reject\|edit\|keep <cID>` | Look at or review one claim |
 | `humtaar segment show\|move\|accept\|reject <sID>` | Change which project a segment belongs to |
 | `humtaar review` | What needs your judgement |
+| `humtaar links` | Find duplicate claims and claims a newer one settles (`--check` to judge them with Claude) |
+| `humtaar link` | `settle`, `merge --keep cID` or `dismiss` one suggested pair |
 | `humtaar pack <project>` | A cited context pack to give any assistant (`--max-tokens`, `-o file`) |
 | `humtaar mcp` | Run as an MCP server (started by Claude Desktop or Claude Code) |
 | `humtaar access-log` | What connected assistants read and wrote |
@@ -180,11 +182,31 @@ Once you have projects, new extractions assign segments to them: clear matches a
 `humtaar review` lists what needs your judgement, most important first:
 
 1. **stale claims**: the text they quoted has since changed in your notes or chats;
-2. new decisions and commitments in your projects;
-3. segments that probably belong to a project;
-4. claims Humtaar is less sure about.
+2. **claims a newer one may settle, and duplicates** (see below);
+3. new decisions and commitments in your projects;
+4. segments that probably belong to a project;
+5. claims Humtaar is less sure about.
 
 Act on them with `humtaar claim confirm|reject|edit c12`, `humtaar claim keep c12` (still true despite the change), and `humtaar segment accept|reject s5 --to PROJECT`.
+
+### Keep claims current
+
+The same decision often comes up in several chats, and later chats answer questions that earlier ones left open. `humtaar links` finds both:
+
+```bash
+humtaar links            # find pairs of claims, on your computer, for free
+humtaar links --check    # have Claude judge them, with your key (cents per hundred pairs)
+```
+
+It compares the meaning of every claim with the others in the same project (or about you), and keeps the close pairs. Closeness alone can't tell "the newer one settles this" from "both are about the same experiment", so a model then judges each pair: **duplicate**, **settles** (it answers the question, reports how a plan turned out, or reverses a decision) or just **related**. With a Claude subscription instead of a key, ask Claude (connected through MCP, see below) to "process the Humtaar link queue".
+
+Only duplicates and settled pairs reach your review inbox, and nothing changes until you decide:
+
+- `humtaar link settle l3`: the older claim is marked superseded by the newer one;
+- `humtaar link merge l3 --keep c12`: keep one wording; the other is merged into it;
+- `humtaar link dismiss l3`: both stand, and the pair isn't suggested again.
+
+Superseded and merged claims leave context packs and lists, but stay in your library with their citations. `humtaar claim reset c7` undoes it, and the pair comes back to review. The web interface has the same buttons.
 
 ## Use it in your browser
 
@@ -236,6 +258,7 @@ Replace `/path/to/humtaar` with where you cloned this repository, then restart t
 
 - read a project's context pack, search your history, and open an item (`get_context_pack`, `search`, `get_item`, `list_projects`, `list_claims`);
 - save a note, or propose a claim backed by an exact quote (`capture_note`, `propose_claim`). Proposals wait in `humtaar review`; Claude cannot confirm anything for you.
+- judge pairs of related claims for you (`link_queue`, `submit_link_verdicts`), so a subscription can keep your claims current without an API key. Its verdicts only suggest.
 
 Every read and write is recorded: `humtaar access-log`.
 

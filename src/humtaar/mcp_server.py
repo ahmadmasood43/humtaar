@@ -22,7 +22,10 @@ cited claims (decisions, open questions, constraints, commitments...).
   proposed claim is saved as fact.
 - If the user asks you to process or extract their Humtaar items: call extraction_queue, then for each
   item get_extraction_task, follow its instructions on its content, and call submit_extraction.
-  Quotes must be copied word for word or the claim is dropped."""
+  Quotes must be copied word for word or the claim is dropped.
+- If the user asks you to keep their claims current (find duplicates or settled claims): call
+  link_queue, judge each pair as its instructions say, call submit_link_verdicts, and repeat while
+  pairs are waiting. This only suggests; the user decides."""
 
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
@@ -100,6 +103,18 @@ def build_server() -> MCPServer:
         """Store your extraction for one task. Quotes are checked against the source;
         claims whose quote is not found are dropped. Everything stays unreviewed."""
         return with_conn(api.submit_extraction, item_id, version_id, first_unit, last_unit, segments, claims)
+
+    @server.tool(annotations=WRITE)
+    def link_queue(limit: int = 25) -> dict:
+        """Pairs of claims to judge as duplicate, settles or related, with instructions.
+        Finds newly related pairs first."""
+        return with_conn(api.link_queue, embedder, limit)
+
+    @server.tool(annotations=WRITE)
+    def submit_link_verdicts(verdicts: list[dict]) -> dict:
+        """Store your verdicts ({pair, relation, reason} each). They only suggest: the user
+        decides in their Review inbox."""
+        return with_conn(api.submit_link_verdicts, verdicts)
 
     return server
 

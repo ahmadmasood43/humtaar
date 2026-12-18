@@ -231,7 +231,7 @@ def cmd_status(args, conn, settings):
         print(f"Search: {passages:,} passages; meaning search {ready}")
     else:
         print(f"Search: {passages:,} passages; meaning search turned off")
-    n_claims = conn.execute("SELECT count(*) FROM claims WHERE status != 'rejected'").fetchone()[0]
+    n_claims = conn.execute("SELECT count(*) FROM claims WHERE status NOT IN ('rejected', 'merged', 'superseded')").fetchone()[0]
     if n_claims:
         n_projects = conn.execute("SELECT count(*) FROM projects").fetchone()[0]
         print(f"Understanding: {n_claims:,} claims, {n_projects} projects")

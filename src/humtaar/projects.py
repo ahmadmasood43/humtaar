@@ -136,7 +136,7 @@ def candidates(conn: sqlite3.Connection, *, min_items: int = 2) -> list[Candidat
         if len(g["items"]) < min_items:
             continue
         marks = ",".join("?" * len(g["segments"]))
-        n_claims = conn.execute(f"SELECT count(*) FROM claims WHERE segment_id IN ({marks}) AND status != 'rejected'",
+        n_claims = conn.execute(f"SELECT count(*) FROM claims WHERE segment_id IN ({marks}) AND status NOT IN ('rejected', 'merged', 'superseded')",
                                 g["segments"]).fetchone()[0]
         name = max(g["names"], key=g["names"].get)
         out.append(Candidate(key, name, len(g["items"]), len(g["segments"]), n_claims))
@@ -188,5 +188,6 @@ def summary(conn: sqlite3.Connection) -> list[dict]:
             FROM projects p
             LEFT JOIN segment_projects sp ON sp.project_id = p.id AND sp.status IN {ACTIVE}
             LEFT JOIN segments s ON s.id = sp.segment_id
-            LEFT JOIN claims k ON k.segment_id = s.id AND k.scope = 'project' AND k.status != 'rejected'
+            LEFT JOIN claims k ON k.segment_id = s.id AND k.scope = 'project'
+                                AND k.status NOT IN ('rejected', 'merged', 'superseded')
             GROUP BY p.id ORDER BY p.status, p.name COLLATE NOCASE""")]

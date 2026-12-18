@@ -208,5 +208,6 @@ def test_capture_text_and_link(client, library_conn):
     assert "&lt;b&gt;M5&lt;/b&gt;" in page, "user text is escaped, never rendered as HTML"
     r = client.post("/capture", data={"url": "https://example.com/a", "text": "why"}, follow_redirects=False)
     assert r.status_code == 303
+    assert 'href="https://example.com/a"' in client.get(r.headers["location"]).text
     assert client.post("/capture", data={"url": "javascript:alert(1)"}).status_code == 400
     assert client.post("/capture", data={}).status_code == 400
