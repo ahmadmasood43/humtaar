@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Review{% endblock %}
+{% block main %}
+<h1>Review</h1>
+<p class="meta">Most important first{% if total > rows | length %}: showing {{ rows | length }} of {{ total }}{% endif %}. Confirmed and edited claims go into context packs as checked facts.</p>
+{% if not rows %}<p>Nothing needs your judgement right now.</p>{% endif %}
+{% for kind, obj, e in rows %}
+<div class="entry">
+  <p class="why">{{ e.reason }}</p>
+  {% if kind == "segment" %}{% with seg=obj, here="/review" %}{% include "_segment.html" %}{% endwith %}
+  {% else %}{% with claim=obj, here="/review" %}{% include "_claim.html" %}{% endwith %}{% endif %}
+</div>
+{% endfor %}
+{% endblock %}

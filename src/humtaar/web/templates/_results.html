@@ -1,0 +1,11 @@
+{% if note %}<p class="note">{{ note }}</p>{% endif %}
+{% if q and not hits %}<p>Nothing found for “{{ q }}”.</p>{% endif %}
+<ol class="results">
+  {% for h in hits %}
+  <li>
+    <a href="/items/{{ h.item_id }}{% if h.part >= 0 %}?m={{ h.part }}#m{{ h.part }}{% endif %}"><strong>{{ h.title }}</strong></a>
+    <span class="meta">{{ h.source_label }} · {{ h.date }}{% if h.hits > 1 %} · {{ h.hits }} passages{% endif %} · {{ h.matched }}</span>
+    <p>{{ h.snippet }}</p>
+  </li>
+  {% endfor %}
+</ol>

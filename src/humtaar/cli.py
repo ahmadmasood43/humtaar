@@ -129,6 +129,25 @@ def cmd_sync(args, conn, settings):
         _index(conn, settings)
 
 
+def cmd_ui(args, conn, settings):
+    import webbrowser
+
+    import uvicorn
+
+    from . import web
+
+    token = web.new_token()
+    hosts = {f"127.0.0.1:{args.port}", f"localhost:{args.port}"}
+    app = web.create_app(db.connect, token=token, hosts=hosts, embedder=_embedder(settings))
+    url = f"http://127.0.0.1:{args.port}/login?token={token}"
+    print("Humtaar is running on this computer only. Open:")
+    print(f"  {url}")
+    print("The link works until you stop this command (Ctrl+C). Don't share it.", flush=True)
+    if not args.no_browser:
+        webbrowser.open(url)
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+
+
 def cmd_watch(args, conn, settings):
     import time
     from datetime import datetime
@@ -292,6 +311,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("item_id", type=int)
     s.add_argument("--yes", action="store_true")
     s.set_defaults(func=cmd_delete)
+
+    s = sub.add_parser("ui", help="Open the web interface in your browser (this computer only)")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--no-browser", action="store_true", help="Print the link without opening it")
+    s.set_defaults(func=cmd_ui)
 
     s = sub.add_parser("status", help="What is imported and where it is stored")
     s.set_defaults(func=cmd_status)

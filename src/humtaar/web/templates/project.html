@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }}{% endblock %}
+{% block main %}
+<h1>{{ project.name }}</h1>
+{% if project.description %}<p>{{ project.description }}</p>{% endif %}
+<p class="meta">{{ n_claims }} claims, {{ n_unreviewed }} not yet reviewed ·
+  <a href="/projects/{{ project.name | q }}/pack"><strong>Context pack</strong></a></p>
+<section class="grid">
+  <div>
+  {% for title, rows in groups %}
+    <h2>{{ title }} <span class="meta">{{ rows | length }}</span></h2>
+    {% for claim in rows %}{% with here="/projects/" ~ (project.name | q) %}{% include "_claim.html" %}{% endwith %}{% endfor %}
+  {% else %}
+    <p>No claims in this project yet.</p>
+  {% endfor %}
+  </div>
+  <div>
+    <h2>Where you left off</h2>
+    <ul class="plain timeline">
+    {% for r in recent %}
+      <li><span class="meta">{{ r.day }}</span> <a href="/items/{{ r.item_id }}?m={{ r.first_unit }}#m{{ r.first_unit }}">{{ r.topic }}</a>
+        <br>{{ r.summary }}</li>
+    {% endfor %}
+    </ul>
+  </div>
+</section>
+{% endblock %}

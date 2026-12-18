@@ -1,0 +1,49 @@
+{% set here = here | default("/claims/" ~ claim.id) %}
+<article class="claim st-{{ claim.status }}{% if claim.is_stale %} stale{% endif %}" id="c{{ claim.id }}">
+  <p class="text">{{ claim.text }}</p>
+  <p class="meta">
+    <a href="/claims/{{ claim.id }}">c{{ claim.id }}</a>
+    · {{ claim.type | words }}
+    {% if claim.scope == "personal" %}· about you{% endif %}
+    · {{ claim.asserted_by | words }}
+    {% if claim.confidence != "high" %}· {{ claim.confidence }} confidence{% endif %}
+    {% if claim.valid_at %}· {{ claim.valid_at | day }}{% endif %}
+    <span class="tag {{ claim.status }}">{{ claim.status }}</span>
+    {% if claim.is_stale %}<span class="tag stale">quote changed in source</span>{% endif %}
+  </p>
+  {% if done %}<p class="done">Saved.</p>{% endif %}
+  <div class="actions">
+    {% if claim.status not in ("confirmed", "edited") %}
+    <form method="post" action="/claims/{{ claim.id }}/review" data-swap="#c{{ claim.id }}">
+      <input type="hidden" name="action" value="confirm"><input type="hidden" name="next" value="{{ here }}">
+      <button class="confirm">Confirm</button>
+    </form>
+    {% endif %}
+    {% if claim.status != "rejected" %}
+    <form method="post" action="/claims/{{ claim.id }}/review" data-swap="#c{{ claim.id }}">
+      <input type="hidden" name="action" value="reject"><input type="hidden" name="next" value="{{ here }}">
+      <button class="reject">Reject</button>
+    </form>
+    {% endif %}
+    {% if claim.is_stale and claim.status != "rejected" %}
+    <form method="post" action="/claims/{{ claim.id }}/review" data-swap="#c{{ claim.id }}">
+      <input type="hidden" name="action" value="keep"><input type="hidden" name="next" value="{{ here }}">
+      <button>Still true</button>
+    </form>
+    {% endif %}
+    {% if claim.status != "unreviewed" %}
+    <form method="post" action="/claims/{{ claim.id }}/review" data-swap="#c{{ claim.id }}">
+      <input type="hidden" name="action" value="reset"><input type="hidden" name="next" value="{{ here }}">
+      <button class="quiet">Undo</button>
+    </form>
+    {% endif %}
+    <details class="edit">
+      <summary>Edit</summary>
+      <form method="post" action="/claims/{{ claim.id }}/review" data-swap="#c{{ claim.id }}">
+        <input type="hidden" name="action" value="edit"><input type="hidden" name="next" value="{{ here }}">
+        <textarea name="text" rows="3" aria-label="Corrected text">{{ claim.text }}</textarea>
+        <button>Save</button>
+      </form>
+    </details>
+  </div>
+</article>

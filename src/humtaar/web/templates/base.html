@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Humtaar{% endblock %} · Humtaar</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">Humtaar</a>
+  <nav>
+    <a href="/search">Search</a>
+    <a href="/review">Review</a>
+    <a href="/projects">Projects</a>
+  </nav>
+  <form class="topsearch" action="/search" method="get" role="search">
+    <input type="search" name="q" placeholder="Search everything" aria-label="Search everything">
+  </form>
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+<footer>Your data stays on this computer. Everything marked <span class="tag unreviewed">unreviewed</span> was extracted automatically.</footer>
+</body>
+</html>

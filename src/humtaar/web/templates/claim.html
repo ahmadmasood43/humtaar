@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% set k = data.claim %}
+{% block title %}c{{ k.id }}{% endblock %}
+{% block main %}
+<h1>Claim c{{ k.id }}</h1>
+{% with here="/claims/" ~ k.id %}{% include "_claim.html" %}{% endwith %}
+{% if k.text != k.model_text %}<p class="meta">Originally extracted as: {{ k.model_text }}</p>{% endif %}
+<p class="meta">Projects: {% for p in data.projects %}<a href="/projects/{{ p | q }}">{{ p }}</a>{{ ", " if not loop.last }}{% else %}none{% endfor %}</p>
+<h2>Where it comes from</h2>
+{% for c in data.citations %}
+<blockquote class="cite{% if c.stale %} stale{% endif %}">“{{ c.quote }}”
+  <footer><a href="/items/{{ c.item_id }}?{% if not c.is_current %}v={{ c.version_number }}&amp;{% endif %}m={{ c.part }}#m{{ c.part }}">{{ c.title }}</a>,
+  {% if c.part >= 0 %}message {{ c.part + 1 }}{% else %}text{% endif %}, version {{ c.version_number }}
+  ({% if c.stale %}text no longer in the current version{% elif c.is_current %}current version{% else %}earlier version{% endif %})</footer>
+</blockquote>
+{% endfor %}
+{% endblock %}

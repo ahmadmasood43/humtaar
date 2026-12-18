@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ q or "Search" }}{% endblock %}
+{% block main %}
+<h1>Search</h1>
+<form action="/search" method="get" class="search" data-live="#results">
+  <input type="search" name="q" value="{{ q }}" placeholder="Words or meaning" autofocus aria-label="Search">
+  <select name="source" aria-label="Source">
+    <option value="">All sources</option>
+    {% for k, label in source_kinds.items() %}<option value="{{ k }}"{% if k == source %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <input type="date" name="since" value="{{ since }}" aria-label="Changed since">
+  <button>Search</button>
+</form>
+<div id="results">{% include "_results.html" %}</div>
+{% endblock %}

@@ -1,0 +1,20 @@
+{% set here = here | default("/review") %}
+<article class="segment" id="s{{ seg.id }}">
+  <p class="text"><strong>{{ seg.topic }}</strong>: {{ seg.summary }}</p>
+  <p class="meta">
+    s{{ seg.id }} · from <a href="/items/{{ seg.item_id }}?m={{ seg.first_unit }}#m{{ seg.first_unit }}">{{ seg.title }}</a>
+    {% if seg.project %}· {{ seg.link_status }} for <a href="/projects/{{ seg.project | q }}">{{ seg.project }}</a>{% endif %}
+  </p>
+  {% if done %}<p class="done">Saved.</p>{% endif %}
+  {% if seg.project and seg.link_status == "suggested" %}
+  <div class="actions">
+    {% for action, label in [("accept", "Yes, it belongs to " ~ seg.project), ("reject", "No")] %}
+    <form method="post" action="/segments/{{ seg.id }}/decide" data-swap="#s{{ seg.id }}">
+      <input type="hidden" name="action" value="{{ action }}"><input type="hidden" name="project" value="{{ seg.project }}">
+      <input type="hidden" name="next" value="{{ here }}">
+      <button class="{{ 'confirm' if action == 'accept' else 'reject' }}">{{ label }}</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% endif %}
+</article>

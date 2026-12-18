@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Projects{% endblock %}
+{% block main %}
+<h1>Projects</h1>
+<table class="list">
+  <thead><tr><th>Project</th><th>Items</th><th>Claims</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for p in projects %}
+  <tr><td><a href="/projects/{{ p.name | q }}">{{ p.name }}</a>{% if p.description %}<br><span class="meta">{{ p.description }}</span>{% endif %}</td>
+      <td>{{ p["items"] }}</td><td>{{ p.claims }}</td><td>{{ p.status }}</td>
+      <td><a href="/projects/{{ p.name | q }}/pack">Context pack</a></td></tr>
+  {% else %}
+  <tr><td colspan="5">No projects yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Suggested from your history</h2>
+{% if candidates %}
+<p class="meta">Recurring work Humtaar found, by the name extraction gave it. Accepting puts all of it in a project.</p>
+{% for c in candidates %}
+<form method="post" action="/candidates" class="candidate">
+  <input type="hidden" name="name" value="{{ c.name }}">
+  <p><strong>{{ c.name }}</strong> <span class="meta">{{ c.items }} item{{ "" if c.items == 1 else "s" }}, {{ c.segments }} segments, {{ c.claims }} claims</span></p>
+  <input name="as" placeholder="Name it (default: {{ c.name }})" aria-label="Project name">
+  <input name="description" placeholder="Short description (optional)" aria-label="Description">
+  <button name="action" value="accept" class="confirm">Make it a project</button>
+  <button name="action" value="dismiss" class="quiet">Not a project</button>
+</form>
+{% endfor %}
+{% else %}<p>No suggestions right now.</p>{% endif %}
+
+<h2>New project</h2>
+<form method="post" action="/projects" class="capture">
+  <input name="name" placeholder="Name" required aria-label="Name">
+  <input name="description" placeholder="Short description (optional)" aria-label="Description">
+  <button>Create</button>
+</form>
+{% endblock %}

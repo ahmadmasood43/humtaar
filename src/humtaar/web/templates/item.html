@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% set item = data.item %}{% set ver = data.version %}
+{% block title %}{{ ver.title }}{% endblock %}
+{% block main %}
+<h1>{{ ver.title }}</h1>
+<p class="meta">#{{ item.id }} · {{ item.source_label }} · {{ (ver.source_updated_at or item.created_at) | day }}
+  · version {{ ver.number }} of {{ data.n_versions }}
+  {% if data.n_versions > 1 %}{% for n in range(1, data.n_versions + 1) if n != ver.number %} · <a href="/items/{{ item.id }}?v={{ n }}">version {{ n }}</a>{% endfor %}{% endif %}
+  {% if item.status != "active" %}<span class="tag stale">{{ item.status }}</span>{% endif %}</p>
+{% if ver.url %}<p><a href="{{ ver.url }}" rel="noreferrer noopener" target="_blank">{{ ver.url }}</a></p>{% endif %}
+<div class="conversation">
+{% for m in data.messages %}
+  {% if m.seq in starts %}{% set s = starts[m.seq] %}
+  <aside class="segmark" id="s{{ s.id }}"><strong>{{ s.topic }}</strong> · {{ s.summary }}
+    <span class="meta">{{ s.n_claims }} claims{% if s.projects %} · {{ s.projects }}{% endif %}</span></aside>
+  {% endif %}
+  <section class="msg {{ m.role }}{% if m.seq == mark %} marked{% endif %}{% if m.seq in cited %} cited{% endif %}" id="m{{ m.seq }}">
+    <p class="who">{{ "You" if m.role == "user" else ("Assistant" if m.role == "assistant" else m.role) }}{% if m.ts %} · {{ m.ts | day }}{% endif %}</p>
+    <div class="body">{{ m.text }}</div>
+  </section>
+{% endfor %}
+</div>
+{% endblock %}

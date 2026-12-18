@@ -84,6 +84,7 @@ When you are done: `rm -rf /tmp/humtaar-demo` and `unset HUMTAAR_DATA_DIR`.
 | `humtaar mcp` | Run as an MCP server (started by Claude Desktop or Claude Code) |
 | `humtaar access-log` | What connected assistants read and wrote |
 | `humtaar sync` / `humtaar watch` | Import new Claude Code sessions, exports in Downloads and note changes, once or continuously |
+| `humtaar ui` | Open the web interface in your browser (`--port`, `--no-browser`) |
 | `humtaar status` | What is imported and where it is stored |
 | `humtaar key set` / `key status` | Store your Anthropic API key in the system keychain |
 
@@ -184,6 +185,18 @@ Once you have projects, new extractions assign segments to them: clear matches a
 4. claims Humtaar is less sure about.
 
 Act on them with `humtaar claim confirm|reject|edit c12`, `humtaar claim keep c12` (still true despite the change), and `humtaar segment accept|reject s5 --to PROJECT`.
+
+## Use it in your browser
+
+```bash
+humtaar ui
+```
+
+This opens Humtaar in your browser. You can search everything, read any conversation at a cited message, work through the review inbox, look at a project's claims and copy its context pack. You can also capture a quick note or link.
+
+The interface listens on `127.0.0.1` only, so nothing else on your network can reach it. Each run makes a new secret link, and every page needs it: other programs on your computer and web pages you visit can't read or change your library through it. Host names other than `127.0.0.1` and `localhost` are refused, which stops DNS-rebinding attacks, and so are changes sent from other sites. Stop it with Ctrl+C; the link then stops working.
+
+Every page works as plain HTML. A small script (no build step, nothing loaded from the internet) adds updates in place and search as you type.
 
 ## Give your context to any assistant
 
