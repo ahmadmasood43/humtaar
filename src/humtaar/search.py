@@ -98,6 +98,65 @@ def _meaning(conn, embedder: Embedder, query: str, max_distance: float, where: s
     return [dict(r) for r in rows if r["rank_value"] <= max_distance]
 
 
+def _fuse(conn, query: str, embedder, max_distance: float, where: str, args: list) -> dict[int, dict]:
+    """Passage id -> {score, methods, snip, distance}, merging both rankings by RRF."""
+    keyword = _keyword(conn, query, where, args)
+    meaning = _meaning(conn, embedder, query, max_distance, where, args) if embedder else []
+    fused: dict[int, dict] = {}
+    for method, ranked in (("keyword", keyword), ("meaning", meaning)):
+        for rank, row in enumerate(ranked):
+            entry = fused.setdefault(row["id"], {"score": 0.0, "methods": set(), "snip": None, "distance": None})
+            entry["score"] += 1.0 / (RRF_K + rank + 1)
+            entry["methods"].add(method)
+            if row.get("snip"):
+                entry["snip"] = row["snip"]
+            if method == "meaning":
+                entry["distance"] = row["rank_value"]
+    return fused
+
+
+@dataclass
+class Passage:
+    id: int
+    item_id: int
+    part: int
+    text: str
+    title: str
+    kind: str
+    date: str
+    score: float
+    matched: str
+    distance: float | None  # cosine distance to the query, when meaning search found it
+
+
+def passages(conn: sqlite3.Connection, query: str, *, embedder: Embedder | None = None,
+             max_meaning_distance: float = 0.8, item_ids: set[int] | None = None,
+             limit: int = 8) -> list[Passage]:
+    """The best-matching passages themselves (not items), for answering questions."""
+    where, args = _filters(None, None, False)
+    if item_ids is not None:
+        if not item_ids:
+            return []
+        where += f" AND i.id IN ({','.join('?' * len(item_ids))})"
+        args = [*args, *sorted(item_ids)]
+    fused = _fuse(conn, query, embedder, max_meaning_distance, where, args)
+    best = sorted(fused.items(), key=lambda kv: -kv[1]["score"])[:limit]
+    if not best:
+        return []
+    marks = ",".join("?" * len(best))
+    info = {r["id"]: r for r in conn.execute(
+        f"""SELECT p.id, p.item_id, p.part, p.text, i.created_at, v.title, v.source_updated_at, s.kind
+            FROM passages p JOIN items i ON i.id = p.item_id
+            JOIN versions v ON v.id = i.current_version_id
+            JOIN sources s ON s.id = i.source_id WHERE p.id IN ({marks})""", [pid for pid, _ in best])}
+    return [Passage(id=pid, item_id=info[pid]["item_id"], part=info[pid]["part"], text=info[pid]["text"],
+                    title=info[pid]["title"], kind=info[pid]["kind"],
+                    date=(info[pid]["source_updated_at"] or info[pid]["created_at"] or "")[:10],
+                    score=e["score"], matched="both" if len(e["methods"]) == 2 else next(iter(e["methods"])),
+                    distance=e["distance"])
+            for pid, e in best]
+
+
 def search(
     conn: sqlite3.Connection,
     query: str,
@@ -110,17 +169,7 @@ def search(
     include_missing: bool = False,
 ) -> list[Hit]:
     where, args = _filters(source_kind, since, include_missing)
-    keyword = _keyword(conn, query, where, args)
-    meaning = _meaning(conn, embedder, query, max_meaning_distance, where, args) if embedder else []
-
-    fused: dict[int, dict] = {}
-    for method, ranked in (("keyword", keyword), ("meaning", meaning)):
-        for rank, row in enumerate(ranked):
-            entry = fused.setdefault(row["id"], {"score": 0.0, "methods": set(), "snip": None})
-            entry["score"] += 1.0 / (RRF_K + rank + 1)
-            entry["methods"].add(method)
-            if row.get("snip"):
-                entry["snip"] = row["snip"]
+    fused = _fuse(conn, query, embedder, max_meaning_distance, where, args)
     if not fused:
         return []
 

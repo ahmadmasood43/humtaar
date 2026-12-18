@@ -16,12 +16,22 @@
   </div>
   <div>
     <h2>Where you left off</h2>
+    {% if brief.last_active %}<p class="meta">Last active {{ brief.last_active }}</p>{% endif %}
     <ul class="plain timeline">
-    {% for r in recent %}
+    {% for r in brief.sessions %}
       <li><span class="meta">{{ r.day }}</span> <a href="/items/{{ r.item_id }}?m={{ r.first_unit }}#m{{ r.first_unit }}">{{ r.topic }}</a>
         <br>{{ r.summary }}</li>
-    {% endfor %}
+    {% else %}<li class="meta">No sessions yet.</li>{% endfor %}
     </ul>
+    {% for title, rows in [("Open questions", brief.open_questions), ("Commitments", brief.commitments)] %}{% if rows %}
+    <h3>{{ title }}</h3>
+    <ul class="plain">{% for k in rows %}<li><span class="meta">{{ k.day }}</span> <a href="/claims/{{ k.id }}">{{ k.text }}</a></li>{% endfor %}</ul>
+    {% endif %}{% endfor %}
+    {% if brief.settled %}
+    <h3>Recently settled</h3>
+    <ul class="plain">{% for s in brief.settled %}<li><s><a href="/claims/{{ s.old_id }}">{{ s.old_text | truncate(120) }}</a></s>
+      <br>→ <span class="meta">{{ s.day }}</span> <a href="/claims/{{ s.new_id }}">{{ s.new_text | truncate(160) }}</a></li>{% endfor %}</ul>
+    {% endif %}
   </div>
 </section>
 {% endblock %}

@@ -8,7 +8,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import __version__, cli_claims, config, db, embeddings, keys, library, llm, paths, search, sync
+from . import __version__, backup, cli_claims, config, db, embeddings, keys, library, llm, paths, search, sync
 
 ROLE = {"user": "You", "assistant": "Assistant"}
 
@@ -121,6 +121,7 @@ def _print_sync(summary: "sync.SyncSummary", *, quiet_if_unchanged: bool) -> Non
 
 
 def cmd_sync(args, conn, settings):
+    backup.daily(conn)
     summary = sync.sync_all(conn, settings.sync)
     _print_sync(summary, quiet_if_unchanged=False)
     if not summary.results:
@@ -136,6 +137,7 @@ def cmd_ui(args, conn, settings):
 
     from . import web
 
+    backup.daily(conn)
     token = web.new_token()
     hosts = {f"127.0.0.1:{args.port}", f"localhost:{args.port}"}
     app = web.create_app(db.connect, token=token, hosts=hosts, embedder=_embedder(settings))
@@ -157,6 +159,7 @@ def cmd_watch(args, conn, settings):
           f"and notes changes every {interval}s. Stop with Ctrl+C.", flush=True)
     try:
         while True:
+            backup.daily(conn)
             summary = sync.sync_all(conn, settings.sync)
             if summary.changed:
                 print(f"[{datetime.now():%H:%M}]", flush=True)
@@ -252,6 +255,54 @@ def cmd_key(args, conn, settings):
         print(f"{args.provider}: {keys.key_source(args.provider)}")
 
 
+def cmd_export(args, conn, settings):
+    from . import export
+
+    dest = Path(args.folder).expanduser() if args.folder else Path.home()
+    if export.inside_git_repo(dest) and not args.allow_repo:
+        raise ValueError(f"{dest} is inside a git repository, where your private chats could be committed. "
+                         "Choose another folder, or pass --allow-repo.")
+    report = export.export_library(conn, dest, as_zip=args.zip)
+    print(f"Exported {report.items} items, {report.projects} projects, {report.claims} claims"
+          f"{f' and {report.files} files' if report.files else ''} to:\n  {report.path}")
+    print("It holds your private chats and notes: keep it somewhere private.")
+
+
+def _size(n: int) -> str:
+    return f"{n / 1_048_576:.1f} MB" if n >= 1_048_576 else f"{n / 1024:.0f} KB"
+
+
+def cmd_backup(args, conn, settings):
+    db_file = backup.db_file(conn)
+    if args.action == "now":
+        path = backup.create(conn, "manual")
+        print(f"Backed up to {path}")
+    elif args.action == "restore":
+        if not args.file:
+            raise ValueError("Which backup? humtaar backup restore FILE (see humtaar backup list)")
+        path = Path(args.file).expanduser()
+        if not path.exists() and db_file is not None:
+            path = db_file.parent / "backups" / args.file
+        version = backup.check(path, len(db.MIGRATIONS))
+        if not args.yes:
+            print(f"This replaces your whole library with {path.name} (schema {version}). "
+                  "Your current library is backed up first. Close `humtaar ui`, `watch` and Claude first.")
+            if input("Restore? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Cancelled.")
+                return
+        safety = backup.restore(conn, path, len(db.MIGRATIONS))
+        db.migrate(conn)
+        print(f"Restored {path.name}. Your library as it was before is in {safety.name}.")
+    else:
+        found = backup.listing(db_file) if db_file else []
+        if not found:
+            print("No backups yet. Make one with: humtaar backup now")
+            return
+        for b in found:
+            print(f"  {b.made:%Y-%m-%d %H:%M}  {b.reason:<22} {_size(b.size):>9}  {b.path.name}")
+        print(f"\nIn {found[0].path.parent}. Restore one with: humtaar backup restore FILE")
+
+
 # ---------------------------------------------------------------- parser
 
 
@@ -316,6 +367,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--no-browser", action="store_true", help="Print the link without opening it")
     s.set_defaults(func=cmd_ui)
+
+    s = sub.add_parser("export", help="Export everything as open JSON plus Markdown")
+    s.add_argument("folder", nargs="?", help="Where to put it (default: your home folder)")
+    s.add_argument("--zip", action="store_true", help="One zip file instead of a folder")
+    s.add_argument("--allow-repo", action="store_true", help="Allow a folder inside a git repository")
+    s.set_defaults(func=cmd_export)
+
+    s = sub.add_parser("backup", help="List, make or restore backups of your library")
+    s.add_argument("action", nargs="?", choices=["list", "now", "restore"], default="list")
+    s.add_argument("file", nargs="?", help="With restore: the backup file")
+    s.add_argument("--yes", action="store_true")
+    s.set_defaults(func=cmd_backup)
 
     s = sub.add_parser("status", help="What is imported and where it is stored")
     s.set_defaults(func=cmd_status)

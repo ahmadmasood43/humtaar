@@ -197,7 +197,7 @@ def test_assistant_judges_through_the_link_queue(trailhead, embedder):
 def test_cli_links_check_and_decide(trailhead, embedder, monkeypatch, capsys):
     monkeypatch.setattr(links, "MAX_DISTANCE", WIDE)
     import humtaar.cli_claims as cc
-    monkeypatch.setattr(cc, "make_client", lambda: FakeJudge({(QUESTION, DROPS): "settles"}))
+    monkeypatch.setattr(cc, "make_client", lambda *a, **k: FakeJudge({(QUESTION, DROPS): "settles"}))
     assert cli.main(["links", "--check", "--yes"]) == 0
     out = capsys.readouterr().out
     assert "1 need your decision" in out and "humtaar review" in out

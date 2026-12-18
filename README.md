@@ -4,7 +4,7 @@
 
 Humtaar (from the Urdu *hum*, together, and *taar*, thread) gathers your AI conversations, notes and files in one private place on your computer, so you can find what you discussed and, soon, hand any assistant the context of a project without explaining it again.
 
-> **Status:** early development (milestone 6). Importing, capture, search by keyword and meaning, finding decisions and commitments per project, keeping them current, context packs, an MCP server for Claude and other assistants, and a web interface all work.
+> **Status:** early development (milestone 7). Importing, capture, search by keyword and meaning, finding decisions and commitments per project, keeping them current, cited answers to your questions, "where did I leave off" briefs, context packs, an MCP server, a web interface, export and backups all work. Each job can use a Claude model, a model on your computer, or your Claude subscription.
 
 ## Private by design
 
@@ -74,19 +74,24 @@ When you are done: `rm -rf /tmp/humtaar-demo` and `unset HUMTAAR_DATA_DIR`.
 | `humtaar index` | Prepare meaning search for anything not yet prepared (imports do this automatically) |
 | `humtaar show <id>` | Show an item (`--version N` for an earlier version) |
 | `humtaar delete <id>` | Permanently delete an item and all its versions |
-| `humtaar extract` | Find claims and topics with Claude (`--dry-run`, `--now`, `--batch`) |
+| `humtaar extract` | Find claims and topics (`--dry-run`, `--now`, `--batch`, `--model`) |
 | `humtaar projects` | Projects and candidate projects (`add`, `show`, `candidates`, `accept`, `dismiss`, `rename`, `archive`, `delete`) |
 | `humtaar claims` | List claims (`--project`, `--personal`, `--type decision`) |
 | `humtaar claim show\|confirm\|reject\|edit\|keep <cID>` | Look at or review one claim |
 | `humtaar segment show\|move\|accept\|reject <sID>` | Change which project a segment belongs to |
 | `humtaar review` | What needs your judgement |
-| `humtaar links` | Find duplicate claims and claims a newer one settles (`--check` to judge them with Claude) |
+| `humtaar ask "<question>"` | Answer from your library, every sentence cited (`--project`, `--model`) |
+| `humtaar brief <project>` | Where you left off: last sessions, latest decisions, open threads |
+| `humtaar links` | Find duplicate claims and claims a newer one settles (`--check` to judge them with a model) |
 | `humtaar link` | `settle`, `merge --keep cID` or `dismiss` one suggested pair |
 | `humtaar pack <project>` | A cited context pack to give any assistant (`--max-tokens`, `-o file`) |
 | `humtaar mcp` | Run as an MCP server (started by Claude Desktop or Claude Code) |
 | `humtaar access-log` | What connected assistants read and wrote |
 | `humtaar sync` / `humtaar watch` | Import new Claude Code sessions, exports in Downloads and note changes, once or continuously |
 | `humtaar ui` | Open the web interface in your browser (`--port`, `--no-browser`) |
+| `humtaar models` | Which model does each job (`list`, `set TASK MODEL`) |
+| `humtaar export [folder]` | Everything as open JSON plus Markdown (`--zip`) |
+| `humtaar backup` | List backups (`now`, `restore FILE`) |
 | `humtaar status` | What is imported and where it is stored |
 | `humtaar key set` / `key status` | Store your Anthropic API key in the system keychain |
 
@@ -208,13 +213,63 @@ Only duplicates and settled pairs reach your review inbox, and nothing changes u
 
 Superseded and merged claims leave context packs and lists, but stay in your library with their citations. `humtaar claim reset c7` undoes it, and the pair comes back to review. The web interface has the same buttons.
 
+## Ask your library
+
+```bash
+humtaar ask "what did I decide about the database?"
+humtaar ask "what is still open?" --project Trailhead
+```
+
+Humtaar finds the closest claims and passages, then has a model answer **from those sources only**. Every sentence ends with the numbers of the sources it rests on; a sentence no source supports is shown as *(uncited)*, and a number the model made up is dropped. If nothing in your library is close to the question, Humtaar says "I don't have that" without calling a model at all. Claims that a newer one superseded are never used, so answers reflect where things stand now. A question costs a fraction of a cent with Haiku.
+
+## Where did I leave off?
+
+```bash
+humtaar brief Trailhead
+```
+
+The last few sessions on a project, its latest decisions, the open questions and commitments that still stand, and what was recently settled, each with a date and a claim number. Built from your claims without a model, so it is instant and free. It is also on each project's page in the web interface, and Claude can ask for it over MCP.
+
+## Choose your models
+
+Each job can use a different model, and Haiku 5.5 is the default for all of them:
+
+```bash
+humtaar models                                  # what each job uses
+humtaar models list                             # choices, with prices and local models found
+humtaar models set answers claude-sonnet-5-5    # any Claude model id
+humtaar models set extraction local:qwen3:8b    # a model on this computer
+humtaar models set links assistant              # your Claude subscription, through MCP
+humtaar models set answers default              # back to the default
+```
+
+- **A Claude model** uses your key (`humtaar key set`, or `ant auth login`). Any Claude model id works.
+- **`local:NAME`** runs on your own computer through any OpenAI-compatible server: [Ollama](https://ollama.com) (`ollama pull qwen3:8b`), LM Studio or llama.cpp. Nothing leaves your machine and it costs nothing, but small models extract less reliably and can be slow. The server address is `local_url` in the `[models]` settings; only addresses on this computer are accepted.
+- **`assistant`** means Humtaar calls no model for that job: you ask Claude (connected through MCP, see below) and it does the work within your subscription.
+
+Commands also take `--model` to use something else once. The same choices are on the web interface's Settings page. They are saved in `config.toml` in Humtaar's config folder.
+
+## Export and backups
+
+```bash
+humtaar export ~/Documents           # a folder: humtaar.json, items/, projects/, claims.md, files/
+humtaar export ~/Documents --zip
+humtaar backup                       # list backups
+humtaar backup now
+humtaar backup restore humtaar-20261218-090000-daily.sqlite
+```
+
+The export holds every record as open JSON, plus readable Markdown: each conversation and note, each project's context pack with every claim and its status, and copies of captured files. It doesn't need Humtaar to read. Humtaar refuses to export into a git repository, where private chats could be committed by mistake.
+
+Backups are complete copies of the library database, kept next to it in `backups/`. Humtaar makes one before every upgrade, once a day while `sync`, `watch` or `ui` runs (the last 7 are kept), and whenever you ask. A restore checks the backup first and backs up the current library before replacing it. Both are also on the web interface's Settings page.
+
 ## Use it in your browser
 
 ```bash
 humtaar ui
 ```
 
-This opens Humtaar in your browser. You can search everything, read any conversation at a cited message, work through the review inbox, look at a project's claims and copy its context pack. You can also capture a quick note or link.
+This opens Humtaar in your browser. You can search everything, ask questions, read any conversation at a cited message, work through the review inbox, see where you left off on a project, look at its claims and copy its context pack. You can capture a quick note or link, choose models, make a backup and download an export.
 
 The interface listens on `127.0.0.1` only, so nothing else on your network can reach it. Each run makes a new secret link, and every page needs it: other programs on your computer and web pages you visit can't read or change your library through it. Host names other than `127.0.0.1` and `localhost` are refused, which stops DNS-rebinding attacks, and so are changes sent from other sites. Stop it with Ctrl+C; the link then stops working.
 
@@ -259,6 +314,7 @@ Replace `/path/to/humtaar` with where you cloned this repository, then restart t
 - read a project's context pack, search your history, and open an item (`get_context_pack`, `search`, `get_item`, `list_projects`, `list_claims`);
 - save a note, or propose a claim backed by an exact quote (`capture_note`, `propose_claim`). Proposals wait in `humtaar review`; Claude cannot confirm anything for you.
 - judge pairs of related claims for you (`link_queue`, `submit_link_verdicts`), so a subscription can keep your claims current without an API key. Its verdicts only suggest.
+- answer your questions with cited sources (`answer_sources`), and tell you where you left off on a project (`where_did_i_leave_off`).
 
 Every read and write is recorded: `humtaar access-log`.
 
@@ -267,6 +323,8 @@ Every read and write is recorded: `humtaar access-log`.
 With Humtaar connected to Claude Desktop or Claude Code, you can let Claude do the extraction itself, within your plan's usage limits:
 
 > Process my Humtaar extraction queue.
+
+The same works for the other jobs: "Process my Humtaar link queue" checks related claims, and any question with "from Humtaar" gets a cited answer. Set a job to `assistant` (`humtaar models set extraction assistant`) and Humtaar's own commands point you here instead of calling a model.
 
 Claude takes each waiting item (`extraction_queue`, `get_extraction_task`), reads it, and sends back segments and claims (`submit_extraction`). Humtaar checks every quote against your original exactly as it does for `humtaar extract`, and everything stays unreviewed until you look at it. This is slower than the API and uses your plan's limits, so it suits keeping up with new chats; for a first import of a long history, `humtaar extract` with the Batch API is quicker and costs a few dollars.
 

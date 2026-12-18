@@ -68,14 +68,27 @@ def test_writes_from_another_site_are_refused(client, library_conn):
     r = client.post(f"/claims/{k['id']}/review", data={"action": "reject"},
                     headers={"origin": "https://evil.example"})
     assert r.status_code == 403
+    for headers in ({"origin": "null"}, {"sec-fetch-site": "cross-site"}, {"sec-fetch-site": "same-site"}):
+        r = client.post(f"/claims/{k['id']}/review", data={"action": "reject"}, headers=headers)
+        assert r.status_code == 403, headers
     assert claims.get(library_conn, k["id"])["claim"]["status"] == "unreviewed"
+
+
+def test_plain_form_posts_from_our_own_pages_are_accepted(client, library_conn):
+    """What a browser sends for an ordinary form submit (no script) on these pages."""
+    k = by_text(library_conn, "Trailhead drops Postgres.")
+    r = client.post(f"/claims/{k['id']}/review", data={"action": "confirm", "next": "/review"},
+                    headers={"origin": BASE, "sec-fetch-site": "same-origin"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert claims.get(library_conn, k["id"])["claim"]["status"] == "confirmed"
 
 
 def test_security_headers(client):
     r = client.get("/")
     assert "default-src 'self'" in r.headers["content-security-policy"]
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
-    assert r.headers["referrer-policy"] == "no-referrer"
+    # Other sites get no referrer; our own form posts keep a real Origin header.
+    assert r.headers["referrer-policy"] == "same-origin"
     assert r.headers["cache-control"] == "no-store"
 
 

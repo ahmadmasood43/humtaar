@@ -7,7 +7,7 @@ from humtaar import cli, cli_claims
 @pytest.fixture
 def claude(monkeypatch):
     fake = FakeClaude(DEMO_SCRIPTS)
-    monkeypatch.setattr(cli_claims, "make_client", lambda: fake)
+    monkeypatch.setattr(cli_claims, "make_client", lambda *a, **k: fake)
     return fake
 
 

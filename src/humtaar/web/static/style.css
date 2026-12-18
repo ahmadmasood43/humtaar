@@ -96,3 +96,10 @@ table.list th, table.list td { text-align: left; padding: .45rem .5rem; border-b
 .pair .retired { opacity: .65; }
 .claim.st-merged, .claim.st-superseded { border-left-color: var(--muted); opacity: .75; }
 .tag.merged, .tag.superseded { color: var(--muted); }
+.ask textarea { margin-bottom: .2rem; }
+.answer { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .6rem 1rem; margin-top: 1rem; }
+.answer sup a { text-decoration: none; }
+.sources li { margin: .5rem 0; }
+table.settings th { text-align: left; padding-right: 1rem; vertical-align: top; font-weight: 600; }
+table.settings td { padding-bottom: .6rem; }
+table.settings input { width: 22rem; max-width: 100%; }

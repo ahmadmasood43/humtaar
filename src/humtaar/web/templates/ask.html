@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Ask{% endblock %}
+{% block main %}
+<h1>Ask your library</h1>
+<form method="post" action="/ask" class="ask">
+  <textarea name="q" rows="2" placeholder="What did I decide about…" required>{{ question }}</textarea>
+  <div class="actions">
+    <select name="project" aria-label="Project">
+      <option value="">All projects</option>
+      {% for p in projects %}<option value="{{ p.name }}"{% if p.name == project %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+    <button class="confirm">Ask</button>
+    <span class="meta">Answered by {{ model }} · <a href="/settings">change</a></span>
+  </div>
+</form>
+
+{% if assistant %}
+<section class="answer">
+  <p>Answers are set to your connected assistant, so Humtaar didn't call a model. In Claude (connected to Humtaar), ask:</p>
+  <p><code id="prompt">{{ question }} (from Humtaar{% if project %}, project {{ project }}{% endif %})</code>
+    <button type="button" class="quiet" data-copy="#prompt">Copy</button></p>
+  <p class="meta">It will find these {{ sources | length }} sources and cite them.</p>
+</section>
+{% elif answer %}
+<section class="answer">
+  {% if answer.error %}
+    <p class="note">Couldn't answer: {{ answer.error }}</p>
+  {% elif answer.status == "answered" %}
+    <p>{% for s in answer.sentences %}{{ s.text }}{% if s.sources %}{% for n in s.sources %}<sup><a href="#s{{ n }}">[{{ n }}]</a></sup>{% endfor %}{% else %} <span class="tag stale">uncited</span>{% endif %} {% endfor %}</p>
+    <h2>Sources</h2>
+    <ol class="plain sources">
+    {% for s in answer.cited %}
+      <li id="s{{ s.n }}"><span class="meta">[{{ s.n }}] {{ s.label }}</span><br>
+        {% if s.claim_id %}<a href="/claims/{{ s.claim_id }}">{{ s.text }}</a>
+        {% else %}<a href="/items/{{ s.item_id }}{% if s.part is not none and s.part >= 0 %}?m={{ s.part }}#m{{ s.part }}{% endif %}">{{ s.text | truncate(300) }}</a>{% endif %}</li>
+    {% endfor %}
+    </ol>
+    <p class="meta">{{ answer.model }}{% if cost %} · about ${{ "%.4f" | format(cost) }}{% endif %}. Every sentence links to where it came from; check anything important.</p>
+  {% elif answer.status == "not_found" %}
+    <p>I don't have that in your library.</p>
+  {% else %}
+    <p>I don't have that in your library. The closest things found don't answer it.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

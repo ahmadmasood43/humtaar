@@ -4,10 +4,38 @@ from __future__ import annotations
 
 import sys
 
-from . import claims, embeddings, extract, links, llm, packs, projects
+from . import answers, briefs, claims, config, embeddings, extract, links, llm, packs, projects
 
 # Replaced in tests with a fake, so tests never call Claude.
-make_client = llm.AnthropicClient
+
+
+def make_client(model: str, local_url: str = config.ModelsConfig().local_url):
+    """The client for one model; tests replace this."""
+    return llm.client_for(model, local_url)
+
+
+def _model(args, settings, task: str) -> str:
+    model = (getattr(args, "model", None) or settings.models.for_task(task)).strip()
+    llm.provider(model)  # refuse unknown names before doing any work
+    return model
+
+
+ASSISTANT_STEPS = {
+    "extraction": "In Claude (Desktop or Code, connected to Humtaar), ask: \"Process my Humtaar extraction queue.\"",
+    "links": "In Claude (Desktop or Code, connected to Humtaar), ask: \"Process my Humtaar link queue.\"",
+    "answers": "In Claude (Desktop or Code, connected to Humtaar), ask your question and add \"from Humtaar\".",
+}
+
+
+def _confirm_sending(model: str, usd, args) -> bool:
+    """Ask before text leaves this computer at a cost; local models never need asking."""
+    if llm.provider(model) != "anthropic" or args.yes or (usd is not None and usd <= CONFIRM_ABOVE_USD):
+        return True
+    answer = input("Your text goes to Anthropic with your key. Continue? [y/N] ").strip().lower()
+    if answer not in ("y", "yes"):
+        print("Cancelled.")
+        return False
+    return True
 CONFIRM_ABOVE_USD = 0.50
 TYPE_TITLES = {
     "decision": "Decisions", "open_question": "Open questions", "constraint": "Constraints",
@@ -43,6 +71,8 @@ def _print_claim_line(row: dict) -> None:
 def _usd(value: float | None) -> str:
     if value is None:
         return "unknown (model not in the price list)"
+    if value == 0:
+        return "free"
     return "under $0.01" if value < 0.01 else f"about ${value:.2f}"
 
 
@@ -61,13 +91,19 @@ def _print_extract_report(r: extract.Report) -> None:
 
 
 def cmd_extract(args, conn, settings):
-    model, effort = settings.models.extraction, settings.models.extraction_effort
+    model, effort = _model(args, settings, "extraction"), settings.models.extraction_effort
+    local = llm.provider(model) == "local"
     work = extract.plan(conn, item_ids=args.item or None)
     submitted = conn.execute(
         "SELECT count(DISTINCT batch_id) FROM extraction_runs WHERE status = 'submitted'").fetchone()[0]
 
+    if llm.provider(model) == "assistant":
+        print(f"{len(work)} requests wait to be processed. Extraction is set to your connected assistant.\n"
+              + ASSISTANT_STEPS["extraction"])
+        return
+
     if args.dry_run:
-        batch = not args.now and (args.batch or len(work) >= settings.models.batch_from)
+        batch = not local and not args.now and (args.batch or len(work) >= settings.models.batch_from)
         tokens_in, tokens_out, usd = extract.estimate(work, model, batch=batch)
         print(f"{len(work)} requests waiting ({len({w.item_id for w in work})} items), "
               f"about {tokens_in:,} input tokens.")
@@ -76,10 +112,8 @@ def cmd_extract(args, conn, settings):
             print(f"{submitted} batch(es) already sent and waiting for results.")
         return
 
-    client = None
     if submitted:
-        client = make_client()
-        report, waiting = extract.collect_batches(conn, client)
+        report, waiting = extract.collect_batches(conn, make_client(config.DEFAULT_MODEL))  # batches are Anthropic's
         if report.requests:
             print("Batch results:")
             _print_extract_report(report)
@@ -93,15 +127,14 @@ def cmd_extract(args, conn, settings):
             print("Everything is extracted.")
         return
 
-    batch = not args.now and (args.batch or len(work) >= settings.models.batch_from)
+    batch = not local and not args.now and (args.batch or len(work) >= settings.models.batch_from)
     tokens_in, _, usd = extract.estimate(work, model, batch=batch)
     print(f"{len(work)} requests to send to {model}"
-          f"{' as one batch (half price)' if batch else ''}: {tokens_in:,} input tokens, {_usd(usd)}.")
-    if (usd is None or usd > CONFIRM_ABOVE_USD) and not args.yes:
-        if input("Your text goes to Anthropic with your key. Continue? [y/N] ").strip().lower() not in ("y", "yes"):
-            print("Cancelled.")
-            return
-    client = client or make_client()
+          f"{' as one batch (half price)' if batch else ''}: {tokens_in:,} input tokens, "
+          f"{'free, on this computer' if local else _usd(usd)}.")
+    if not _confirm_sending(model, usd, args):
+        return
+    client = make_client(model, settings.models.local_url)
     if batch:
         report = extract.submit_batch(conn, client, work, model, effort)
         print(f"Sent {report.requests} requests as batch {report.batch_id}. "
@@ -290,18 +323,18 @@ def cmd_links(args, conn, settings):
         raise ValueError("Finding related claims needs meaning search, which is turned off in your config.")
     found = links.find(conn, embedder)
     print(f"Compared {found.compared:,} pairs of claims; {found.new_candidates} new pair(s) close enough to check.")
-    model = settings.models.extraction
+    model = _model(args, settings, "links")
     n_requests, tokens, usd = links.estimate(conn, model)
     waiting = len(links.waiting(conn))
-    if args.check and waiting:
+    if args.check and waiting and llm.provider(model) == "assistant":
+        print(f"{waiting} pair(s) wait to be checked. Checking is set to your connected assistant.\n"
+              + ASSISTANT_STEPS["links"])
+    elif args.check and waiting:
         print(f"{waiting} pair(s) to check with {model}: {n_requests} request(s), about {tokens:,} input tokens, "
               f"{_usd(usd)}.")
-        if (usd is None or usd > CONFIRM_ABOVE_USD) and not args.yes:
-            if input("The claims' text goes to Anthropic with your key. Continue? [y/N] ").strip().lower() \
-                    not in ("y", "yes"):
-                print("Cancelled.")
-                return
-        report = links.judge_with_model(conn, make_client(), model)
+        if not _confirm_sending(model, usd, args):
+            return
+        report = links.judge_with_model(conn, make_client(model, settings.models.local_url), model)
         print(f"Checked {report.judged}: {report.suggested} need your decision.")
         for err in report.errors:
             print(f"  A request failed: {err}", file=sys.stderr)
@@ -309,8 +342,8 @@ def cmd_links(args, conn, settings):
         if spent is not None:
             print(f"Cost: about ${spent:.3f}.")
     elif waiting:
-        print(f"{waiting} pair(s) wait to be checked: `humtaar links --check` with your key "
-              f"({_usd(usd)} with {model}), or ask a connected assistant to process the link queue.")
+        print(f"{waiting} pair(s) wait to be checked: `humtaar links --check` ({_usd(usd)} with {model}), "
+              "or ask a connected assistant to process the link queue.")
     c = links.counts(conn)
     if c["suggested"]:
         print(f"{c['suggested']} wait for your decision: humtaar review")
@@ -343,6 +376,65 @@ def cmd_link(args, conn, settings):
                 raise ValueError(f"Say which to keep: --keep c{link['older_id']} or --keep c{link['newer_id']}")
             links.merge(conn, link_id, _ref(args.keep, "c"))
     print("Done. Undo with: humtaar claim reset cID (the claim that was retired).")
+
+
+# ---------------------------------------------------------------- choosing models
+
+KIND_NAMES = {"anthropic": "Anthropic API, your key", "local": "on this computer",
+              "assistant": "your connected assistant, through MCP"}
+
+
+def cmd_models(args, conn, settings):
+    m = settings.models
+    if args.action == "set":
+        if not args.task or not args.model:
+            raise ValueError("Usage: humtaar models set TASK MODEL, e.g. humtaar models set answers claude-sonnet-5-5")
+        task = args.task
+        if task not in ("default", *config.TASKS):
+            raise ValueError(f"TASK is default or one of: {', '.join(config.TASKS)}")
+        model = "" if args.model == "default" and task != "default" else args.model
+        if model:
+            llm.provider(model)
+        path = config.set_value("models", task, model)
+        print(f"{task}: {model or 'the default model'} (saved in {path})")
+        return
+    if args.action == "list":
+        for name, about in llm.choices(m.local_url):
+            print(f"  {name:<28} {about}")
+        print("\nAny other Claude model id works too, and any local:NAME your local server has.")
+        return
+    print(f"  {'default':<11} {m.default:<24} {KIND_NAMES.get(llm.provider(m.default), '')}")
+    for task, about in config.TASKS.items():
+        chosen = m.for_task(task)
+        own = getattr(m, task)
+        print(f"  {task:<11} {chosen:<24} {'(default) ' if not own else ''}{about.lower()}")
+    print("\nChange one: humtaar models set TASK MODEL   See choices: humtaar models list")
+
+
+# ---------------------------------------------------------------- answers and briefs
+
+
+def cmd_ask(args, conn, settings):
+    question = " ".join(args.question)
+    model = _model(args, settings, "answers")
+    if llm.provider(model) == "assistant":
+        print("Answers are set to your connected assistant.\n" + ASSISTANT_STEPS["answers"])
+        return
+    embedder = embeddings.default_embedder(settings.search)
+    sources, enough = answers.retrieve(conn, question, embedder=embedder, project=args.project,
+                                       max_meaning_distance=settings.search.max_meaning_distance)
+    if not enough:
+        print(answers.NO_ANSWER)
+        return
+    answer = answers.answer(question, sources, make_client(model, settings.models.local_url), model)
+    print(answers.markdown(answer), end="")
+    spent = llm.cost(model, answer.input_tokens, answer.output_tokens)
+    if spent:
+        print(f"({model}, about ${spent:.4f})")
+
+
+def cmd_brief(args, conn, settings):
+    print(briefs.markdown(briefs.build(conn, args.project)), end="")
 
 
 # ---------------------------------------------------------------- packs and assistants
@@ -385,6 +477,7 @@ def add_commands(sub) -> None:
     s.add_argument("--batch", action="store_true", help="Use the Batch API even for a few items")
     s.add_argument("--item", type=int, action="append", help="Only this item (repeatable)")
     s.add_argument("--yes", action="store_true", help="Do not ask before sending")
+    s.add_argument("--model", help="Use this model this time (see `humtaar models`)")
     s.set_defaults(func=cmd_extract)
 
     s = sub.add_parser("projects", help="List, create and manage projects and candidate projects")
@@ -435,8 +528,9 @@ def add_commands(sub) -> None:
     s.set_defaults(func=cmd_access_log)
 
     s = sub.add_parser("links", help="Find claims that repeat each other, or that a newer claim settles")
-    s.add_argument("--check", action="store_true", help="Check the pairs found with Claude, using your key")
+    s.add_argument("--check", action="store_true", help="Check the pairs found with the model chosen for links")
     s.add_argument("--yes", action="store_true", help="Do not ask before sending")
+    s.add_argument("--model", help="Use this model this time (see `humtaar models`)")
     s.set_defaults(func=cmd_links)
 
     s = sub.add_parser("link", help="Decide on one pair: merge duplicates, settle, or dismiss")
@@ -444,6 +538,22 @@ def add_commands(sub) -> None:
     s.add_argument("id", help="e.g. l3")
     s.add_argument("--keep", help="With merge: the claim to keep, e.g. c12")
     s.set_defaults(func=cmd_link)
+
+    s = sub.add_parser("models", help="Which model does each job: a Claude model, a local one, or your assistant")
+    s.add_argument("action", nargs="?", choices=["show", "list", "set"], default="show")
+    s.add_argument("task", nargs="?", help="With set: default, extraction, links or answers")
+    s.add_argument("model", nargs="?", help='With set: e.g. claude-sonnet-5-5, local:qwen3:8b, assistant, or "default"')
+    s.set_defaults(func=cmd_models)
+
+    s = sub.add_parser("ask", help="Answer a question from your library, citing every sentence")
+    s.add_argument("question", nargs="+")
+    s.add_argument("--project", help="Only this project's chats and notes (and what is about you)")
+    s.add_argument("--model", help="Use this model this time (see `humtaar models`)")
+    s.set_defaults(func=cmd_ask)
+
+    s = sub.add_parser("brief", help="Where did I leave off? Recent sessions, decisions and open threads")
+    s.add_argument("project")
+    s.set_defaults(func=cmd_brief)
 
     s = sub.add_parser("review", help="What needs your judgement, most important first")
     s.add_argument("--limit", type=int, default=30)

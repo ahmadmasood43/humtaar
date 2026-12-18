@@ -13,7 +13,9 @@ fragment back instead of a redirect.
 from __future__ import annotations
 
 import secrets
+import shutil
 import sqlite3
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -24,12 +26,13 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.background import BackgroundTask
+from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .. import claims, library, links, packs, projects
+from .. import answers, backup, briefs, claims, config, library, links, llm, packs, projects
 from .. import search as search_mod
 from ..packs import SECTIONS
 from ..search import Hit
@@ -61,7 +64,10 @@ class Guard:
             await PlainTextResponse("Unknown host.", 400)(scope, receive, send)
             return
         origin = request.headers.get("origin")
-        if request.method not in SAFE_METHODS and origin and origin.split("://", 1)[-1] not in self.hosts:
+        # Browsers label every request with where it came from; anything not from these pages is refused.
+        fetch_site = request.headers.get("sec-fetch-site", "same-origin")
+        if request.method not in SAFE_METHODS and (
+                (origin and origin.split("://", 1)[-1] not in self.hosts) or fetch_site not in ("same-origin", "none")):
             await PlainTextResponse("Request from another site refused.", 403)(scope, receive, send)
             return
         if request.url.path == "/login":
@@ -86,7 +92,7 @@ class Guard:
                     (b"content-security-policy",
                      b"default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'"),
                     (b"x-content-type-options", b"nosniff"),
-                    (b"referrer-policy", b"no-referrer"),
+                    (b"referrer-policy", b"same-origin"),  # no-referrer would make our own form posts say Origin: null
                     (b"cache-control", b"no-store"),
                 ]
                 message = {**message, "headers": headers}
@@ -151,6 +157,9 @@ class App:
                 return self.page("message.html", 404, title="Not found", text=exc.args[0] if exc.args else "")
             except ValueError as exc:
                 return self.page("message.html", 400, title="That didn't work", text=str(exc))
+            except llm.ModelError as exc:
+                return self.page("message.html", 503, title="The model couldn't be reached",
+                                 text=f"{exc} You can also pick another model on the Settings page.")
             finally:
                 conn.close()
         return handler
@@ -324,17 +333,69 @@ class App:
         project = projects.get(conn, request.path_params["name"])
         rows = claims.listing(conn, project=project["name"], limit=1000)
         groups = [(title, [r for r in rows if r["type"] == t]) for t, title in SECTIONS]
-        recent = conn.execute(
-            f"""SELECT s.id, s.topic, s.summary, s.item_id, s.first_unit, v.title, src.kind,
-                       substr(coalesce(v.source_updated_at, i.created_at, ''), 1, 10) AS day
-                FROM segments s JOIN segment_projects sp ON sp.segment_id = s.id
-                     AND sp.project_id = ? AND sp.status IN {projects.ACTIVE}
-                JOIN items i ON i.id = s.item_id JOIN versions v ON v.id = i.current_version_id
-                JOIN sources src ON src.id = i.source_id
-                ORDER BY day DESC, s.id DESC LIMIT 8""", (project["id"],)).fetchall()
         return self.page("project.html", project=project, groups=[g for g in groups if g[1]],
                          n_claims=len(rows), n_unreviewed=sum(r["status"] == "unreviewed" for r in rows),
-                         recent=recent)
+                         brief=briefs.build(conn, project["name"]))
+
+    # ------------------------------------------------------------ questions
+
+    def ask_page(self, request, conn):
+        return self.page("ask.html", question="", project="", answer=None, projects=projects.active(conn),
+                         model=config.load().models.for_task("answers"))
+
+    def ask(self, request, conn, form):
+        question = str(form.get("q", "")).strip()
+        project = str(form.get("project", "")) or None
+        settings = config.load()
+        model = settings.models.for_task("answers")
+        ctx = dict(question=question, project=project or "", projects=projects.active(conn), model=model)
+        if not question:
+            return self.page("ask.html", answer=None, **ctx)
+        with self.embed_lock:
+            sources, enough = answers.retrieve(conn, question, embedder=self.embedder, project=project,
+                                               max_meaning_distance=settings.search.max_meaning_distance)
+        if not enough:
+            return self.page("ask.html", answer=answers.Answer(question, "not_found"), **ctx)
+        if llm.provider(model) == "assistant":
+            return self.page("ask.html", answer=None, assistant=True, sources=sources, **ctx)
+        client = llm.client_for(model, settings.models.local_url)
+        answer = answers.answer(question, sources, client, model)
+        return self.page("ask.html", answer=answer, cost=llm.cost(model, answer.input_tokens, answer.output_tokens),
+                         **ctx)
+
+    # ------------------------------------------------------------ settings, backups, export
+
+    def settings_page(self, request, conn, saved: str = ""):
+        m = config.load().models
+        rows = [("default", "Every job without its own choice", m.default)]
+        rows += [(task, about, getattr(m, task)) for task, about in config.TASKS.items()]
+        db_file = backup.db_file(conn)
+        return self.page("settings.html", rows=rows, choices=llm.choices(m.local_url), saved=saved,
+                         backups=backup.listing(db_file) if db_file else [], config_file=config.config_file())
+
+    def settings_models(self, request, conn, form):
+        for key in ("default", *config.TASKS):
+            value = str(form.get(key, "")).strip()
+            if key == "default" and not value:
+                value = config.DEFAULT_MODEL
+            if value:
+                llm.provider(value)  # ValueError names the problem
+            current = getattr(config.load().models, key)
+            if value != current:
+                config.set_value("models", key, value)
+        return RedirectResponse("/settings?saved=models", 303)
+
+    def backup_now(self, request, conn, form):
+        backup.create(conn, "manual")
+        return RedirectResponse("/settings?saved=backup", 303)
+
+    def export(self, request, conn, form):
+        from .. import export
+
+        tmp = Path(tempfile.mkdtemp(prefix="humtaar-export-"))
+        report = export.export_library(conn, tmp, as_zip=True)
+        return FileResponse(report.path, filename=report.path.name, media_type="application/zip",
+                            background=BackgroundTask(shutil.rmtree, tmp, ignore_errors=True))
 
     def _pack(self, request, conn) -> tuple[sqlite3.Row, str, int, bool]:
         project = projects.get(conn, request.path_params["name"])
@@ -389,6 +450,12 @@ def create_app(connect: Callable[[], sqlite3.Connection], *, token: str, hosts: 
         Route("/projects/{name:path}/pack", a.run(a.pack)),
         Route("/projects/{name:path}", a.run(a.project)),
         Route("/capture", a.run_form(a.capture), methods=["POST"]),
+        Route("/ask", a.run(a.ask_page)),
+        Route("/ask", a.run_form(a.ask), methods=["POST"]),
+        Route("/settings", a.run(lambda req, conn: a.settings_page(req, conn, req.query_params.get("saved", "")))),
+        Route("/settings/models", a.run_form(a.settings_models), methods=["POST"]),
+        Route("/backups", a.run_form(a.backup_now), methods=["POST"]),
+        Route("/export", a.run_form(a.export), methods=["POST"]),
         Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
     ]
     return Starlette(routes=routes, middleware=[Middleware(Guard, token=token, hosts=hosts)])

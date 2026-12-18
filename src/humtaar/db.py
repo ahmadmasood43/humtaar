@@ -350,6 +350,11 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.enable_load_extension(False)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if 0 < version < len(MIGRATIONS):
+        from . import backup
+
+        backup.create(conn, f"before-upgrade-v{len(MIGRATIONS)}")
     migrate(conn)
     return conn
 
