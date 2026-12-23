@@ -1,11 +1,12 @@
 import hashlib
 import re
+import threading
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from humtaar import db, embeddings
+from humtaar import cli, db, embeddings
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -47,6 +48,8 @@ def isolated_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("HUMTAAR_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr(embeddings, "FastEmbedder", lambda name: FakeEmbedder())
+    # Opening the app would sync the real ~/.claude and ~/Downloads of whoever runs the tests.
+    monkeypatch.setattr(cli, "start_syncing", lambda settings, embedder: threading.Event())
 
 
 @pytest.fixture

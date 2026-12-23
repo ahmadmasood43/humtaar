@@ -9,6 +9,7 @@ messages embedded.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from typing import Callable, Protocol
 
 import numpy as np
@@ -28,6 +29,7 @@ class FastEmbedder:
     def __init__(self, model_name: str):
         self.name = model_name
         self._model = None
+        self._lock = threading.Lock()  # the app searches while it indexes in the background
 
     def _load(self):
         if self._model is None:
@@ -37,8 +39,9 @@ class FastEmbedder:
         return self._model
 
     def embed(self, texts: list[str]) -> list[bytes]:
-        vectors = self._load().embed(texts, batch_size=64)
-        return [np.asarray(v, dtype=np.float32).tobytes() for v in vectors]
+        with self._lock:
+            vectors = self._load().embed(texts, batch_size=64)
+            return [np.asarray(v, dtype=np.float32).tobytes() for v in vectors]
 
 
 def default_embedder(settings: SearchConfig) -> Embedder | None:

@@ -1,38 +1,42 @@
 {% extends "base.html" %}
-{% block title %}Settings{% endblock %}
+{% block title %}Settings · {% endblock %}
 {% block main %}
 <h1>Settings</h1>
-{% if saved == "models" %}<p class="done">Saved.</p>{% elif saved == "backup" %}<p class="done">Backed up.</p>{% endif %}
+{% if saved %}<p class="done" role="status">{{ "Backed up." if saved == "backup" else "Saved." }}</p>{% endif %}
 
-<h2>Models</h2>
-<p class="meta">Which model does each job. A Claude model uses your key (or <code>ant auth login</code>);
-  <code>local:NAME</code> runs on this computer through Ollama, LM Studio or llama.cpp; <code>assistant</code> lets Claude do it
-  through your subscription when you ask it (connected through MCP). Any Claude model id works, not only the ones listed.</p>
+<h2>Your library</h2>
+<p>{{ total }} conversations and notes. New ones are added by themselves while Humtaar is open.</p>
+{% if unread %}<p>{{ unread }} can be searched but haven't been read for decisions yet. In Claude, connected to Humtaar, say
+  “Process my Humtaar extraction queue”, or run <code>humtaar extract</code>.</p>{% endif %}
+
+<h2>Model</h2>
 <form method="post" action="/settings/models">
-  <table class="settings">
+  <div class="row"><input id="m-default" name="default" value="{{ default }}" list="model-choices" aria-label="Model" autocomplete="off"><button>Save</button></div>
+  <p class="muted">A Claude model, <code>local:NAME</code> for one on this computer, or <code>assistant</code> to use your Claude subscription.</p>
+  <details{% if rows | selectattr(2) | list %} open{% endif %}><summary class="muted">A different model for one job</summary>
   {% for key, about, value in rows %}
-    <tr><th><label for="m-{{ key }}">{{ key }}</label></th>
-      <td><input id="m-{{ key }}" name="{{ key }}" value="{{ value }}" list="model-choices"
-                 placeholder="{{ 'claude-haiku-5-5' if key == 'default' else 'same as default' }}" autocomplete="off">
-        <div class="meta">{{ about }}</div></td></tr>
+    <p><label for="m-{{ key }}">{{ about }}</label><br>
+      <input id="m-{{ key }}" name="{{ key }}" value="{{ value }}" list="model-choices" placeholder="same as above" autocomplete="off"></p>
   {% endfor %}
-  </table>
+  </details>
   <datalist id="model-choices">{% for name, about in choices %}<option value="{{ name }}">{{ about }}</option>{% endfor %}</datalist>
-  <p class="meta">Saved in {{ config_file }}.</p>
-  <button class="confirm">Save</button>
 </form>
 
-<h2>Backups</h2>
-<p class="meta">Made before every upgrade, once a day while Humtaar runs, and when you ask. They stay on this computer.
-  To restore one, stop Humtaar and run <code>humtaar backup restore FILE</code>.</p>
-<form method="post" action="/backups"><button>Back up now</button></form>
-<ul class="plain">
-{% for b in backups[:10] %}<li>{{ b.made.strftime("%Y-%m-%d %H:%M") }} · {{ b.reason }} · {{ "%.1f" | format(b.size / 1048576) }} MB <span class="meta">{{ b.path.name }}</span></li>
-{% else %}<li class="meta">None yet.</li>{% endfor %}
-</ul>
+{% if about_you %}
+<h2>About you</h2>
+<p class="muted">Added to every project's context. Grey notes are left out.</p>
+{% set here = "/settings" %}
+<details><summary>{{ about_you | length }} notes</summary>
+<ul class="notes">{% for n in about_you %}{% include "_note.html" %}{% endfor %}</ul></details>
+{% endif %}
 
-<h2>Export</h2>
-<p class="meta">Everything as open JSON plus Markdown, in one zip: your items, projects, every claim and captured files.
-  It holds your private chats; keep it somewhere private.</p>
-<form method="post" action="/export"><button>Download export</button></form>
+<h2>New project</h2>
+<form method="post" action="/projects" class="row"><input name="name" placeholder="Name" required aria-label="Project name"><button>Create</button></form>
+
+<h2>Your data</h2>
+<p>Everything stays on this computer. {% if last_backup %}Last backup: {{ last_backup.strftime("%Y-%m-%d") | day }}, made automatically.{% endif %}</p>
+<div class="row">
+  <form method="post" action="/backups"><button>Back up now</button></form>
+  <form method="post" action="/export"><button>Download everything</button></form>
+</div>
 {% endblock %}

@@ -1,40 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Start{% endblock %}
+{% block title %}{% if q %}{{ q }} · {% endif %}{% endblock %}
 {% block main %}
-<section class="grid">
-  <div>
-    <h1>Your projects</h1>
-    {% if projects %}
-    <ul class="cards">
-      {% for p in projects %}
-      <li><a href="/projects/{{ p.name | q }}"><strong>{{ p.name }}</strong></a>
-        <span class="meta">{{ p.claims }} claims from {{ p["items"] }} item{{ "" if p["items"] == 1 else "s" }}</span>
-        {% if p.description %}<span class="desc">{{ p.description }}</span>{% endif %}
-        <a class="small" href="/projects/{{ p.name | q }}/pack">Context pack</a></li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p>No projects yet. <a href="/projects">Create one or accept a suggestion.</a></p>
-    {% endif %}
-    {% if candidates %}<p class="meta">Humtaar noticed {{ candidates | length }} more piece{{ "" if candidates | length == 1 else "s" }} of recurring work. <a href="/projects">See suggestions</a></p>{% endif %}
-  </div>
-  <div>
-    <h2>Review</h2>
-    <p>{% if waiting %}<a href="/review">{{ waiting }} thing{{ "" if waiting == 1 else "s" }} need{{ "s" if waiting == 1 else "" }} your judgement</a>{% else %}Nothing waiting.{% endif %}</p>
-    <h2>Quick capture</h2>
-    <form method="post" action="/capture" class="capture">
-      <textarea name="text" rows="3" placeholder="A thought, a decision, a note to self" aria-label="Note"></textarea>
-      <input type="url" name="url" placeholder="Optional link (https://…)" aria-label="Link">
-      <button>Save</button>
-    </form>
-    <h2>Library</h2>
-    <ul class="plain">
-      {% for s in sources %}<li><a href="/search?source={{ s.kind }}">{{ source_kinds.get(s.kind, s.kind) }}</a>: {{ s.items }}</li>{% endfor %}
-    </ul>
-    <h2>Recently changed</h2>
-    <ul class="plain">
-      {% for r in recent %}<li><a href="/items/{{ r.id }}">{{ r.title }}</a> <span class="meta">{{ r.at | day }}</span></li>{% endfor %}
-    </ul>
-  </div>
-</section>
+<form class="box" action="/" method="get" role="search" data-live="#view">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search or ask anything" aria-label="Search or ask anything" autocomplete="off" autofocus>
+</form>
+<div id="view">{% include "_view.html" %}</div>
 {% endblock %}

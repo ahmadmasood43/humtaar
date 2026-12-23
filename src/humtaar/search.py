@@ -27,6 +27,10 @@ RRF_K = 60
 CANDIDATES = 300  # passages taken from each method before merging
 
 
+# Around matched words in Hit.marked. Control characters, so they can't be confused with the text.
+MARK_START, MARK_END = "\x02", "\x03"
+
+
 @dataclass
 class Hit:
     item_id: int
@@ -35,7 +39,8 @@ class Hit:
     source_label: str
     date: str
     part: int  # message number, or -1 for a body, -2 for a link
-    snippet: str
+    snippet: str  # matched words in [brackets]
+    marked: str  # the same, between MARK_START and MARK_END
     score: float  # higher is better
     hits: int  # matching passages in this item
     status: str
@@ -74,7 +79,7 @@ def _keyword(conn, query: str, where: str, args: list) -> list[dict]:
         return []
     rows = conn.execute(
         f"""SELECT p.id, bm25(passages_fts, 5.0, 1.0) AS rank_value,
-                   snippet(passages_fts, 1, '[', ']', ' … ', 16) AS snip
+                   snippet(passages_fts, 1, '{MARK_START}', '{MARK_END}', ' … ', 16) AS snip
             FROM passages_fts {_JOINS.format(pid='passages_fts.rowid')}
             WHERE passages_fts MATCH ? {where}
             ORDER BY rank_value LIMIT {CANDIDATES}""",
@@ -193,11 +198,11 @@ def search(
             if hit.matched != "both" and hit.matched not in methods:
                 hit.matched = "both"
             continue
-        snippet = entry["snip"] or row["text"][:200]
+        marked = (entry["snip"] or row["text"][:200]).replace("\n", " ")
         items[row["item_id"]] = Hit(
             item_id=row["item_id"], title=row["title"], kind=row["kind"], source_label=row["label"],
             date=(row["source_updated_at"] or row["created_at"] or "")[:10], part=row["part"],
-            snippet=snippet.replace("\n", " "), score=entry["score"], hits=1, status=row["status"],
+            marked=marked, snippet=marked.replace(MARK_START, "[").replace(MARK_END, "]"), score=entry["score"], hits=1, status=row["status"],
             matched="both" if len(methods) == 2 else next(iter(methods)),
         )
     ranked = sorted(items.values(), key=lambda h: (-h.score, -h.hits))

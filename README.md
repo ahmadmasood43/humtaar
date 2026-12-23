@@ -4,14 +4,20 @@
 
 Humtaar (from the Urdu *hum*, together, and *taar*, thread) gathers your AI conversations, notes and files in one private place on your computer, so you can find what you discussed and, soon, hand any assistant the context of a project without explaining it again.
 
-> **Status:** early development (milestone 7). Importing, capture, search by keyword and meaning, finding decisions and commitments per project, keeping them current, cited answers to your questions, "where did I leave off" briefs, context packs, an MCP server, a web interface, export and backups all work. Each job can use a Claude model, a model on your computer, or your Claude subscription.
+Open it and you see one box and your projects:
+
+- **Type in the box** to search everything you've discussed, or ask a question and get an answer that links to where it came from.
+- **Copy context** next to a project, and paste it into any assistant. It knows where you are.
+- **Open a project** to see where you left off, what you decided and what is still open. Click any line to see the message it came from, fix it or remove it.
+
+> **Status:** early development. It works, but it is young: check anything important against the linked conversation.
 
 ## Private by design
 
 - Everything is stored on your computer. Nothing is sent to a Humtaar server; there isn't one.
 - Your originals are never changed. When a note or conversation changes, Humtaar keeps a new version alongside the old one.
 - Meaning search runs a small model on your own computer. Its files (about 240 MB) are downloaded once from Hugging Face the first time you import something; your text is never sent anywhere.
-- Finding decisions and other claims uses Claude with **your own** Anthropic account. Text is sent only when you run `humtaar extract`, which shows the cost and asks first. Keys are kept in your system keychain, never in files.
+- Finding decisions and other claims uses Claude with **your own** Anthropic account. Text is sent only when you run `humtaar extract`, which shows the cost and asks first. Answering a question sends the closest excerpts to the model you chose, and only when you ask for an answer. You can use a model on your own computer for both. Keys are kept in your system keychain, never in files.
 - Data lives in your user data folder (on Linux `~/.local/share/humtaar`), never inside this repository.
 
 ## Install
@@ -23,6 +29,14 @@ git clone https://github.com/ahmadmasood43/humtaar.git
 cd humtaar
 uv sync
 ```
+
+Then open it:
+
+```bash
+uv run humtaar
+```
+
+While it is open, Humtaar adds your new Claude Code sessions, any ChatGPT or Claude export you download, and changes in your notes folders. Everything below is optional detail.
 
 ## Try it with the demo data
 
@@ -63,6 +77,8 @@ When you are done: `rm -rf /tmp/humtaar-demo` and `unset HUMTAAR_DATA_DIR`.
 
 ## Commands
 
+You don't need these for everyday use: `humtaar` opens the app. `humtaar commands` lists them all.
+
 | Command | What it does |
 |---|---|
 | `humtaar import <export>...` | Import ChatGPT or Claude exports (zip, folder or `conversations.json`) |
@@ -88,7 +104,7 @@ When you are done: `rm -rf /tmp/humtaar-demo` and `unset HUMTAAR_DATA_DIR`.
 | `humtaar mcp` | Run as an MCP server (started by Claude Desktop or Claude Code) |
 | `humtaar access-log` | What connected assistants read and wrote |
 | `humtaar sync` / `humtaar watch` | Import new Claude Code sessions, exports in Downloads and note changes, once or continuously |
-| `humtaar ui` | Open the web interface in your browser (`--port`, `--no-browser`) |
+| `humtaar` | Open the app in your browser (`humtaar ui` for `--port`, `--no-browser`) |
 | `humtaar models` | Which model does each job (`list`, `set TASK MODEL`) |
 | `humtaar export [folder]` | Everything as open JSON plus Markdown (`--zip`) |
 | `humtaar backup` | List backups (`now`, `restore FILE`) |
@@ -211,7 +227,7 @@ Only duplicates and settled pairs reach your review inbox, and nothing changes u
 - `humtaar link merge l3 --keep c12`: keep one wording; the other is merged into it;
 - `humtaar link dismiss l3`: both stand, and the pair isn't suggested again.
 
-Superseded and merged claims leave context packs and lists, but stay in your library with their citations. `humtaar claim reset c7` undoes it, and the pair comes back to review. The web interface has the same buttons.
+Superseded and merged claims leave context packs and lists, but stay in your library with their citations. `humtaar claim reset c7` undoes it, and the pair comes back to review. In the app, open the older note to see the same choice.
 
 ## Ask your library
 
@@ -228,7 +244,7 @@ Humtaar finds the closest claims and passages, then has a model answer **from th
 humtaar brief Trailhead
 ```
 
-The last few sessions on a project, its latest decisions, the open questions and commitments that still stand, and what was recently settled, each with a date and a claim number. Built from your claims without a model, so it is instant and free. It is also on each project's page in the web interface, and Claude can ask for it over MCP.
+The last few sessions on a project, its latest decisions, the open questions and commitments that still stand, and what was recently settled, each with a date and a claim number. Built from your claims without a model, so it is instant and free. It is also on each project's page in the app, and Claude can ask for it over MCP.
 
 ## Choose your models
 
@@ -247,7 +263,7 @@ humtaar models set answers default              # back to the default
 - **`local:NAME`** runs on your own computer through any OpenAI-compatible server: [Ollama](https://ollama.com) (`ollama pull qwen3:8b`), LM Studio or llama.cpp. Nothing leaves your machine and it costs nothing, but small models extract less reliably and can be slow. The server address is `local_url` in the `[models]` settings; only addresses on this computer are accepted.
 - **`assistant`** means Humtaar calls no model for that job: you ask Claude (connected through MCP, see below) and it does the work within your subscription.
 
-Commands also take `--model` to use something else once. The same choices are on the web interface's Settings page. They are saved in `config.toml` in Humtaar's config folder.
+Commands also take `--model` to use something else once. The same choices are in the app's Settings. They are saved in `config.toml` in Humtaar's config folder.
 
 ## Export and backups
 
@@ -261,15 +277,17 @@ humtaar backup restore humtaar-20261218-090000-daily.sqlite
 
 The export holds every record as open JSON, plus readable Markdown: each conversation and note, each project's context pack with every claim and its status, and copies of captured files. It doesn't need Humtaar to read. Humtaar refuses to export into a git repository, where private chats could be committed by mistake.
 
-Backups are complete copies of the library database, kept next to it in `backups/`. Humtaar makes one before every upgrade, once a day while `sync`, `watch` or `ui` runs (the last 7 are kept), and whenever you ask. A restore checks the backup first and backs up the current library before replacing it. Both are also on the web interface's Settings page.
+Backups are complete copies of the library database, kept next to it in `backups/`. Humtaar makes one before every upgrade, once a day while `sync`, `watch` or `ui` runs (the last 7 are kept), and whenever you ask. A restore checks the backup first and backs up the current library before replacing it. Both are also in the app's Settings.
 
 ## Use it in your browser
 
 ```bash
-humtaar ui
+humtaar
 ```
 
-This opens Humtaar in your browser. You can search everything, ask questions, read any conversation at a cited message, work through the review inbox, see where you left off on a project, look at its claims and copy its context pack. You can capture a quick note or link, choose models, make a backup and download an export.
+One box, your projects, and a Settings page. Searching never uses a model; **Answer from my history** does, and only when you press it. Without an API key, it gives you the question to paste into Claude instead.
+
+What you see in a project are the *claims* described above, called notes in the app. There is no queue to work through: fix or remove a note when you come across one that is wrong. Grey notes are left out when you copy the context, usually because only the AI said them; open one to include it.
 
 If port 8765 is busy, Humtaar uses the next free one and says so. `--port` picks a port yourself.
 

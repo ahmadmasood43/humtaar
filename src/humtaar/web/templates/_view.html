@@ -1,0 +1,40 @@
+{% if q %}
+<div class="row">
+  <form method="post" action="/ask" data-into="#answer" data-busy="Reading your history…"><input type="hidden" name="q" value="{{ q }}"><button class="main">Answer from my history</button></form>
+  <form method="post" action="/capture"><input type="hidden" name="text" value="{{ q }}"><button class="quiet">Save as a note</button></form>
+</div>
+<div id="answer" aria-live="polite">{% if answered %}{% include "_answer.html" %}{% endif %}</div>
+{% if note %}<p class="muted">{{ note }}</p>{% endif %}
+<ul class="results">
+  {% for h in hits %}
+  <li><a href="/items/{{ h.item_id }}{% if h.part >= 0 %}?m={{ h.part }}#m{{ h.part }}{% endif %}">{{ h.title }}</a>
+    <span class="muted">{{ h.date | day }}</span>
+    <p>{{ h.marked | marked }}</p></li>
+  {% else %}<li>Nothing found.</li>{% endfor %}
+</ul>
+{% else %}
+<ul class="projects">
+  {% for p in projects %}
+  <li><a href="/projects/{{ p.name | q }}">{{ p.name }}</a>
+    <span class="muted">{{ p.last_active | day }}</span>
+    <a class="button" href="/projects/{{ p.name | q }}/pack.md" data-copy-url>Copy context</a></li>
+  {% endfor %}
+</ul>
+{% if empty %}
+<p>Nothing here yet. Humtaar picks up your Claude Code sessions by itself. For ChatGPT or Claude chats, ask that service for a data
+  export and download the zip; Humtaar finds it in your Downloads folder.</p>
+{% elif not projects and not candidates %}
+<p>Search everything you've discussed. Projects appear here once Humtaar has read your chats: see <a href="/settings">Settings</a>.</p>
+{% endif %}
+{% if candidates %}
+<h2>Also found in your chats</h2>
+<ul class="projects">
+  {% for c in candidates %}
+  <li><span>{{ c.name }}</span>
+    <form method="post" action="/candidates" class="row"><input type="hidden" name="name" value="{{ c.name }}">
+      <button name="action" value="accept">Add</button>
+      <button name="action" value="dismiss" class="quiet">Ignore</button></form></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endif %}

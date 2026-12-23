@@ -7,7 +7,7 @@ import zipfile
 
 import pytest
 
-from humtaar import config, db, library, search, sync
+from humtaar import cli, config, db, embeddings, library, search, sync
 from humtaar.importers import claude_code
 
 OLD = time.time() - 3600  # files untouched for an hour
@@ -189,3 +189,16 @@ def test_sync_command(capsys, tmp_path, examples):
     assert cli.main(["sync"]) == 0
     out = capsys.readouterr().out
     assert "Claude Code: 1 added" in out and "chatgpt.zip (ChatGPT): 2 added" in out
+
+
+def test_the_open_app_keeps_the_library_up_to_date(conn, tmp_path, embedder):
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    library.add_notes_folder(conn, folder)
+    conn.commit()
+    (folder / "a.md").write_text("Buy a quokka", encoding="utf-8")
+    settings = config.Config(sync=config.SyncConfig(claude_code=False, export_folders=()))
+    summary = cli._sync_once(conn, settings, embedder)
+    assert summary.changed
+    assert conn.execute("SELECT count(*) FROM items").fetchone()[0] == 1
+    assert embeddings.pending_count(conn, embedder.name) == 0, "ready for search by meaning too"

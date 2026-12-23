@@ -1,4 +1,4 @@
-"""Humtaar command line. Run `humtaar --help`."""
+"""Humtaar command line. `humtaar` alone opens the app; `humtaar commands` lists the rest."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import getpass
 import socket
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 
 from . import __version__, backup, cli_claims, config, db, embeddings, keys, library, llm, paths, search, sync
@@ -155,9 +156,43 @@ def _claim_port(wanted: int | None) -> socket.socket:
                 continue
             raise ValueError(f"Can't use port {port}: {exc.strerror}.") from exc
     if wanted is not None:
-        raise ValueError(f"Port {wanted} is already in use, perhaps by another `humtaar ui`. "
+        raise ValueError(f"Port {wanted} is already in use, perhaps by another Humtaar. "
                          "Stop that one, or leave out --port to use a free one.")
     raise ValueError(f"Ports {ports[0]} to {ports[-1]} are all in use. Choose another with --port.")
+
+
+def _sync_once(conn, settings, embedder) -> "sync.SyncSummary":
+    """One round of what `humtaar watch` and the open app do by themselves."""
+    backup.daily(conn)
+    summary = sync.sync_all(conn, settings.sync)
+    if embedder is not None and embeddings.pending_count(conn, embedder.name):
+        embeddings.index_pending(conn, embedder)
+    return summary
+
+
+def start_syncing(settings, embedder) -> threading.Event:
+    """Keep the Library up to date in the background while the app is open. Set the event to stop."""
+    stop = threading.Event()
+
+    def loop() -> None:
+        last_problem = ""
+        while not stop.is_set():
+            try:
+                conn = db.connect()
+                try:
+                    _sync_once(conn, settings, embedder)
+                finally:
+                    conn.close()
+                last_problem = ""
+            except Exception as exc:  # offline, a busy database, an unreadable file: try again next round
+                problem = f"{type(exc).__name__}: {exc}"
+                if problem != last_problem:
+                    print(f"Couldn't update your library just now ({problem}). Trying again.", file=sys.stderr)
+                last_problem = problem
+            stop.wait(settings.sync.interval_seconds)
+
+    threading.Thread(target=loop, name="humtaar-sync", daemon=True).start()
+    return stop
 
 
 def cmd_ui(args, conn, settings):
@@ -172,19 +207,23 @@ def cmd_ui(args, conn, settings):
     backup.daily(conn)
     token = web.new_token()
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-    app = web.create_app(db.connect, token=token, hosts=hosts, embedder=_embedder(settings))
+    embedder = _embedder(settings)
+    app = web.create_app(db.connect, token=token, hosts=hosts, embedder=embedder)
     url = f"http://127.0.0.1:{port}/login?token={token}"
     if args.port is None and port != UI_PORT:
-        print(f"Port {UI_PORT} is already in use, perhaps by another `humtaar ui`. Using {port} instead.")
+        print(f"Port {UI_PORT} is already in use, perhaps by another Humtaar. Using {port} instead.")
     print("Humtaar is running on this computer only. Open:")
     print(f"  {url}")
     print("The link works until you stop this command (Ctrl+C). Don't share it.", flush=True)
     if not args.no_browser:
         webbrowser.open(url)
+    stop = start_syncing(settings, embedder)
     try:
         uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[sock])
     except KeyboardInterrupt:
         print("Stopped.")
+    finally:
+        stop.set()
 
 
 def cmd_watch(args, conn, settings):
@@ -343,10 +382,15 @@ def cmd_backup(args, conn, settings):
 # ---------------------------------------------------------------- parser
 
 
+EVERYDAY = ("ask", "search", "import", "extract", "backup", "commands")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="humtaar", description="Your own project memory across every AI assistant.")
+    p = argparse.ArgumentParser(prog="humtaar", description="Your own project memory across every AI assistant. "
+                                "Run `humtaar` on its own to open it.")
     p.add_argument("--version", action="version", version=f"humtaar {__version__}")
-    sub = p.add_subparsers(dest="command", required=True)
+    p.set_defaults(func=cmd_ui, port=None, no_browser=False)  # `humtaar` alone opens the app
+    sub = p.add_subparsers(dest="command", metavar="command", title="commands")
 
     s = sub.add_parser("import", help="Import ChatGPT or Claude data exports (zip, folder or JSON)")
     s.add_argument("paths", nargs="+")
@@ -400,7 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--yes", action="store_true")
     s.set_defaults(func=cmd_delete)
 
-    s = sub.add_parser("ui", help="Open the web interface in your browser (this computer only)")
+    s = sub.add_parser("ui", help="Open the app in your browser, with options (same as `humtaar` alone)")
     s.add_argument("--port", type=int,
                    help=f"Use exactly this port (default: {UI_PORT}, or the next free one)")
     s.add_argument("--no-browser", action="store_true", help="Print the link without opening it")
@@ -427,6 +471,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_key)
 
     cli_claims.add_commands(sub)
+
+    s = sub.add_parser("commands", help="List every command")
+    everything = list(sub._choices_actions)
+    s.set_defaults(func=lambda args, conn, settings: print(
+        "\n".join(f"  {a.dest:<12}{a.help}" for a in everything)))
+    # The help shows only what most people need; the others work the same.
+    sub._choices_actions = [a for a in everything if a.dest in EVERYDAY]
     return p
 
 

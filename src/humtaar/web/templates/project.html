@@ -1,37 +1,47 @@
 {% extends "base.html" %}
-{% block title %}{{ project.name }}{% endblock %}
+{% block title %}{{ project.name }} · {% endblock %}
 {% block main %}
-<h1>{{ project.name }}</h1>
-{% if project.description %}<p>{{ project.description }}</p>{% endif %}
-<p class="meta">{{ n_claims }} claims, {{ n_unreviewed }} not yet reviewed ·
-  <a href="/projects/{{ project.name | q }}/pack"><strong>Context pack</strong></a></p>
-<section class="grid">
-  <div>
-  {% for title, rows in groups %}
-    <h2>{{ title }} <span class="meta">{{ rows | length }}</span></h2>
-    {% for claim in rows %}{% with here="/projects/" ~ (project.name | q) %}{% include "_claim.html" %}{% endwith %}{% endfor %}
-  {% else %}
-    <p>No claims in this project yet.</p>
-  {% endfor %}
-  </div>
-  <div>
-    <h2>Where you left off</h2>
-    {% if brief.last_active %}<p class="meta">Last active {{ brief.last_active }}</p>{% endif %}
-    <ul class="plain timeline">
-    {% for r in brief.sessions %}
-      <li><span class="meta">{{ r.day }}</span> <a href="/items/{{ r.item_id }}?m={{ r.first_unit }}#m{{ r.first_unit }}">{{ r.topic }}</a>
-        <br>{{ r.summary }}</li>
-    {% else %}<li class="meta">No sessions yet.</li>{% endfor %}
-    </ul>
-    {% for title, rows in [("Open questions", brief.open_questions), ("Commitments", brief.commitments)] %}{% if rows %}
-    <h3>{{ title }}</h3>
-    <ul class="plain">{% for k in rows %}<li><span class="meta">{{ k.day }}</span> <a href="/claims/{{ k.id }}">{{ k.text }}</a></li>{% endfor %}</ul>
-    {% endif %}{% endfor %}
-    {% if brief.settled %}
-    <h3>Recently settled</h3>
-    <ul class="plain">{% for s in brief.settled %}<li><s><a href="/claims/{{ s.old_id }}">{{ s.old_text | truncate(120) }}</a></s>
-      <br>→ <span class="meta">{{ s.day }}</span> <a href="/claims/{{ s.new_id }}">{{ s.new_text | truncate(160) }}</a></li>{% endfor %}</ul>
-    {% endif %}
-  </div>
-</section>
+{% set here = "/projects/" ~ (project.name | q) %}
+<div class="head"><h1>{{ project.name }}</h1>
+  <a class="button main" href="{{ here }}/pack.md" data-copy-url>Copy context</a></div>
+{% if project.description %}<p class="muted">{{ project.description }}</p>{% endif %}
+
+<h2>Where you left off</h2>
+{% for r in brief.sessions[:1] %}
+<p>{{ r.summary or r.topic }} <a class="muted" href="/items/{{ r.item_id }}?m={{ r.first_unit }}#m{{ r.first_unit }}">{{ r.day | day }}</a></p>
+{% else %}<p>Nothing yet.</p>{% endfor %}
+{% if brief.sessions | length > 1 %}
+<details><summary class="muted">Before that</summary>
+{% for r in brief.sessions[1:] %}<p>{{ r.summary or r.topic }} <a class="muted" href="/items/{{ r.item_id }}?m={{ r.first_unit }}#m{{ r.first_unit }}">{{ r.day | day }}</a></p>{% endfor %}
+</details>
+{% endif %}
+
+{% for title, rows in main %}{% if rows %}
+<h2>{{ title }}</h2>
+<ul class="notes">{% for n in rows[:show_first] %}{% include "_note.html" %}{% endfor %}</ul>
+{% if rows | length > show_first %}
+<details><summary class="muted">{{ rows | length - show_first }} more</summary>
+<ul class="notes">{% for n in rows[show_first:] %}{% include "_note.html" %}{% endfor %}</ul></details>
+{% endif %}
+{% endif %}{% endfor %}
+
+{% if more %}
+<h2>Everything else</h2>
+{% for title, rows in more %}
+<details><summary>{{ title }} <span class="muted">{{ rows | length }}</span></summary>
+<ul class="notes">{% for n in rows %}{% include "_note.html" %}{% endfor %}</ul></details>
+{% endfor %}
+{% endif %}
+
+{% if maybe %}
+<h2>Is this part of it?</h2>
+<ul class="projects">
+{% for s in maybe %}
+  <li><a href="/items/{{ s.item_id }}?m={{ s.first_unit }}#m{{ s.first_unit }}">{{ s.topic or s.summary }}</a>
+    <form method="post" action="/segments/{{ s.id }}/decide" class="row"><input type="hidden" name="project" value="{{ project.name }}"><input type="hidden" name="next" value="{{ here }}">
+      <button name="action" value="accept">Yes</button><button name="action" value="reject" class="quiet">No</button></form></li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if any_left_out %}<p class="muted foot">Grey notes are left out when you copy the context. Open one to see why, or to include it.</p>{% endif %}
 {% endblock %}

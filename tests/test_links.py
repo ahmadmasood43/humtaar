@@ -209,23 +209,27 @@ def test_cli_links_check_and_decide(trailhead, embedder, monkeypatch, capsys):
     assert f"superseded by c{cid(trailhead, DROPS)}" in capsys.readouterr().out
 
 
-def test_web_review_settles_in_place_and_undo_shows_the_pair_again(trailhead, embedder):
+def test_web_offers_the_newer_note_and_undo_brings_the_offer_back(trailhead, embedder):
     judged(trailhead, embedder, {(QUESTION, DROPS): "settles"})
     link = link_between(trailhead, QUESTION, DROPS)
+    segment = trailhead.execute("SELECT segment_id FROM claims WHERE text = ?", (QUESTION,)).fetchone()[0]
+    with trailhead:
+        projects.move_segment(trailhead, segment, "Trailhead")
     client = TestClient(web.create_app(db.connect, token="t", hosts={"127.0.0.1:8765"}),
                         base_url="http://127.0.0.1:8765")
     client.get("/login?token=t")
-    page = client.get("/review").text
-    assert f'id="l{link}"' in page and "Yes, the newer one settles it" in page
+    page = client.get("/projects/Trailhead").text
+    assert "may be out of date" in page and f"A newer note says: {DROPS}" in page
     hx = {"HX-Request": "true"}
-    r = client.post(f"/links/{link}/decide", data={"action": "settle"}, headers=hx)
-    assert r.status_code == 200 and "superseded" in r.text and "Undo" in r.text
     question = cid(trailhead, QUESTION)
-    assert f"superseded by" in client.get(f"/claims/{question}").text
-    assert "It replaces" in client.get(f"/claims/{cid(trailhead, DROPS)}").text
-    r = client.post(f"/claims/{question}/review", data={"action": "reset", "link": str(link)}, headers=hx)
-    assert f'id="l{link}"' in r.text and "Yes, the newer one settles it" in r.text
-    assert client.post(f"/links/{link}/decide", data={"action": "explode"}).status_code == 400
+    r = client.post(f"/notes/{question}", data={"action": "replace", "link": link}, headers=hx)
+    assert "Replaced by the newer note" in r.text and "Undo" in r.text
+    r = client.post(f"/notes/{question}", data={"action": "undo", "was": ""}, headers=hx)
+    assert "A newer note says" in r.text
+    r = client.post(f"/notes/{question}", data={"action": "keep_both", "link": link}, headers=hx)
+    assert "A newer note says" not in r.text and QUESTION in r.text
+    other = cid(trailhead, DROPS)
+    assert client.post(f"/notes/{other}", data={"action": "replace", "link": link}).status_code == 400
 
 
 # ---------------------------------------------------------------- upgrading

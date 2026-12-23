@@ -1,0 +1,19 @@
+<section class="answer">
+{% if assistant %}
+  <p>Paste this into Claude, connected to Humtaar:</p>
+  <p><code id="prompt">{{ q }} (from Humtaar)</code> <button type="button" data-copy="#prompt">Copy</button></p>
+  {% if no_key %}<p class="muted">To get answers right here instead, add an Anthropic key with <code>humtaar key set</code>, or choose a model on this computer in <a href="/settings">Settings</a>.</p>{% endif %}
+{% elif answer.error %}
+  <p>Couldn't answer: {{ answer.error }}</p>
+{% elif answer.status == "answered" %}
+  <p>{% for s in answer.sentences %}{{ s.text }}{% for n in s.sources %}<sup><a href="#s{{ n }}">{{ n }}</a></sup>{% else %} <span class="muted">(no source)</span>{% endfor %} {% endfor %}</p>
+  <ul class="sources">
+  {% for s in answer.cited %}
+    <li id="s{{ s.n }}">{{ s.n }}. <a href="/items/{{ s.item_id }}{% if s.part is not none and s.part >= 0 %}?m={{ s.part }}#m{{ s.part }}{% endif %}">{{ s.text | truncate(140) }}</a>
+      <span class="muted">{{ s.date | day }}</span></li>
+  {% endfor %}
+  </ul>
+{% else %}
+  <p>I don't have that in your library.</p>
+{% endif %}
+</section>

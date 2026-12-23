@@ -1,6 +1,6 @@
-"""The local web UI: server-rendered pages for searching, reviewing and using a Library.
+"""The local web UI: one box and your projects, one page per project, and settings.
 
-Started by `humtaar ui`. It listens on 127.0.0.1 only, and every request needs the
+Started by `humtaar`. It listens on 127.0.0.1 only, and every request needs the
 launch token (given once in the link the command prints, then kept in a SameSite=Strict
 cookie). The Host header is checked against the bound address, which defeats DNS
 rebinding, and state-changing requests with a foreign Origin are refused.
@@ -18,10 +18,12 @@ import sqlite3
 import tempfile
 import threading
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup, escape
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
@@ -32,18 +34,17 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .. import answers, backup, briefs, claims, config, library, links, llm, packs, projects
+from .. import answers, backup, briefs, config, extract, library, llm, packs, projects
 from .. import search as search_mod
 from ..packs import SECTIONS
 from ..search import Hit
+from . import notes
 
 HERE = Path(__file__).parent
 COOKIE = "humtaar_session"
-SOURCE_KINDS = {"chatgpt": "ChatGPT", "claude": "Claude", "claude_code": "Claude Code",
-                "notes_folder": "Notes", "capture": "Captures"}
-TYPE_TITLES = dict(SECTIONS) | {"preference": "Preferences"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-PACK_BUDGETS = (2000, 4000, 8000)
+MORE = [(t, title) for t, title in SECTIONS if t not in ("decision", "open_question")]
+SHOW_FIRST = 6  # decisions and open questions in view before "Show all"
 
 
 def cookie_name(request: Request) -> str:
@@ -109,7 +110,7 @@ class Guard:
 def _locked() -> HTMLResponse:
     return HTMLResponse(
         "<!doctype html><title>Humtaar</title><p>This page needs the link that "
-        "<code>humtaar ui</code> printed when it started. Open that link, or run it again.</p>", 401)
+        "Humtaar printed when it started. Open that link, or start Humtaar again.</p>", 401)
 
 
 # ---------------------------------------------------------------- helpers
@@ -119,10 +120,19 @@ def _env() -> Environment:
     env = Environment(loader=FileSystemLoader(HERE / "templates"),
                       autoescape=select_autoescape(["html"]), trim_blocks=True, lstrip_blocks=True)
     env.filters["q"] = lambda s: quote(str(s), safe="")
-    env.filters["day"] = lambda s: (s or "")[:10]
-    env.filters["words"] = lambda s: (s or "").replace("_", " ")
-    env.globals.update(source_kinds=SOURCE_KINDS, type_titles=TYPE_TITLES)
+    env.filters["day"] = _day
+    env.filters["marked"] = lambda s: Markup(
+        str(escape(s)).replace(search_mod.MARK_START, "<mark>").replace(search_mod.MARK_END, "</mark>"))
     return env
+
+
+def _day(value: str | None) -> str:
+    """2026-12-16... as "16 Dec", with the year when it is not this one."""
+    try:
+        d = date.fromisoformat((value or "")[:10])
+    except ValueError:
+        return ""
+    return f"{d.day}\u00a0{d:%b}" + ("" if d.year == date.today().year else f"\u00a0{d.year}")  # kept on one line
 
 
 def _fragment(request: Request) -> bool:
@@ -156,15 +166,16 @@ class App:
         """Wrap a handler: give it a connection, turn KeyError/ValueError into readable pages."""
         def handler(request: Request):
             conn = self.connect()
+            template = "_message.html" if _fragment(request) else "message.html"
             try:
                 return fn(request, conn)
             except KeyError as exc:
-                return self.page("message.html", 404, title="Not found", text=exc.args[0] if exc.args else "")
+                return self.page(template, 404, title="Not found", text=exc.args[0] if exc.args else "")
             except ValueError as exc:
-                return self.page("message.html", 400, title="That didn't work", text=str(exc))
+                return self.page(template, 400, title="That didn't work", text=str(exc))
             except llm.ModelError as exc:
-                return self.page("message.html", 503, title="The model couldn't be reached",
-                                 text=f"{exc} You can also pick another model on the Settings page.")
+                return self.page(template, 503, title="The model couldn't be reached",
+                                 text=f"{exc} You can also pick another model in Settings.")
             finally:
                 conn.close()
         return handler
@@ -179,128 +190,60 @@ class App:
     # ------------------------------------------------------------ pages
 
     def home(self, request, conn):
-        sources = conn.execute(
-            """SELECT s.kind, count(i.id) AS items FROM sources s
-               LEFT JOIN items i ON i.source_id = s.id AND i.status = 'active'
-               GROUP BY s.kind ORDER BY s.kind""").fetchall()
-        recent = conn.execute(
-            """SELECT i.id, v.title, s.kind, coalesce(v.source_updated_at, i.created_at) AS at
-               FROM items i JOIN versions v ON v.id = i.current_version_id JOIN sources s ON s.id = i.source_id
-               WHERE i.status = 'active' ORDER BY at DESC LIMIT 8""").fetchall()
-        _, waiting = claims.inbox(conn, limit=1)
-        return self.page("home.html", sources=sources, recent=recent, waiting=waiting,
-                         projects=[p for p in projects.summary(conn) if p["status"] == "active"],
-                         candidates=projects.candidates(conn))
+        """One box. Empty, it shows the projects; otherwise what matches."""
+        q = request.query_params.get("q", "").strip()
+        return self.page("_view.html" if _fragment(request) else "home.html", **self._view(conn, q))
 
-    def _search(self, conn, q: str, source: str | None, since: str | None) -> tuple[list[Hit], str]:
-        if not q.strip():
-            return [], ""
+    def _view(self, conn, q: str) -> dict:
+        if q:
+            hits, note = self._search(conn, q)
+            return dict(q=q, hits=hits, note=note)
+        return dict(q="", projects=self._projects(conn), candidates=projects.candidates(conn),
+                    empty=conn.execute("SELECT 1 FROM items LIMIT 1").fetchone() is None)
+
+    def _projects(self, conn) -> list[dict]:
+        return [dict(r) for r in conn.execute(
+            f"""SELECT p.name, p.description,
+                       max(coalesce(m.ts, v.source_updated_at, i.created_at)) AS last_active
+                FROM projects p
+                LEFT JOIN segment_projects sp ON sp.project_id = p.id AND sp.status IN {projects.ACTIVE}
+                LEFT JOIN segments s ON s.id = sp.segment_id
+                LEFT JOIN items i ON i.id = s.item_id
+                LEFT JOIN versions v ON v.id = i.current_version_id
+                LEFT JOIN messages m ON m.version_id = s.version_id AND m.seq = s.last_unit
+                WHERE p.status = 'active'
+                GROUP BY p.id ORDER BY last_active IS NULL, last_active DESC, p.name COLLATE NOCASE""")]
+
+    def _search(self, conn, q: str) -> tuple[list[Hit], str]:
         if self.embedder is not None:
             try:
                 with self.embed_lock:
-                    return search_mod.search(conn, q, embedder=self.embedder, source_kind=source, since=since,
-                                             limit=30), ""
+                    return search_mod.search(conn, q, embedder=self.embedder, limit=20), ""
             except (sqlite3.Error, RuntimeError, OSError):
                 pass
-        note = "" if self.embedder is None else "Meaning search isn't available; showing keyword matches."
-        return search_mod.search(conn, q, source_kind=source, since=since, limit=30), note
-
-    def search(self, request, conn):
-        q = request.query_params.get("q", "")
-        source = request.query_params.get("source") or None
-        since = request.query_params.get("since") or None
-        if source and source not in SOURCE_KINDS:
-            source = None
-        hits, note = self._search(conn, q, source, since)
-        template = "_results.html" if _fragment(request) else "search.html"
-        return self.page(template, q=q, source=source or "", since=since or "", hits=hits, note=note)
+        note = "" if self.embedder is None else "Showing exact words only; search by meaning isn't available right now."
+        return search_mod.search(conn, q, limit=20), note
 
     def item(self, request, conn):
         item_id = request.path_params["item_id"]
         version = request.query_params.get("v")
         data = library.get_item(conn, item_id, _int(version, 0) or None)
-        segments = conn.execute(
-            f"""SELECT s.*, (SELECT group_concat(p.name, ', ') FROM segment_projects sp
-                             JOIN projects p ON p.id = sp.project_id
-                             WHERE sp.segment_id = s.id AND sp.status IN {projects.ACTIVE}) AS projects,
-                       (SELECT count(*) FROM claims k WHERE k.segment_id = s.id
-                                AND k.status NOT IN ('rejected', 'merged', 'superseded')) AS n_claims
-                FROM segments s WHERE s.version_id = ? ORDER BY s.first_unit""",
-            (data["version"]["id"],)).fetchall()
+        topics = {r["first_unit"]: r["topic"] for r in conn.execute(
+            "SELECT first_unit, topic FROM segments WHERE version_id = ?", (data["version"]["id"],))}
         cited = {r["part"] for r in conn.execute(
             "SELECT DISTINCT part FROM citations WHERE version_id = ? AND stale = 0", (data["version"]["id"],))}
-        starts = {s["first_unit"]: s for s in segments}
-        return self.page("item.html", data=data, segments=segments, starts=starts, cited=cited,
+        return self.page("item.html", data=data, topics=topics, cited=cited,
                          mark=_int(request.query_params.get("m"), -1))
 
-    def review(self, request, conn):
-        entries, total = claims.inbox(conn, limit=50)
-        rows = []
-        for e in entries:
-            if e.kind == "segment":
-                rows.append(("segment", self._segment(conn, int(e.ref[1:])), e))
-            elif e.kind == "link":
-                rows.append(("link", links.link_view(conn, int(e.ref[1:])), e))
-            else:
-                rows.append(("claim", self._claim_row(conn, int(e.ref[1:])), e))
-        return self.page("review.html", rows=rows, total=total)
-
-    def _claim_row(self, conn, claim_id: int) -> dict:
-        row = conn.execute(f"SELECT k.*, {claims._IS_STALE} AS is_stale FROM claims k WHERE k.id = ?",
-                           (claim_id,)).fetchone()
-        if row is None:
-            raise KeyError(f"No claim c{claim_id}")
-        return dict(row)
-
-    def _segment(self, conn, segment_id: int) -> dict:
-        row = conn.execute(
-            """SELECT s.*, v.title, p.name AS project, sp.status AS link_status
-               FROM segments s JOIN items i ON i.id = s.item_id JOIN versions v ON v.id = i.current_version_id
-               LEFT JOIN segment_projects sp ON sp.segment_id = s.id
-               LEFT JOIN projects p ON p.id = sp.project_id
-               WHERE s.id = ? ORDER BY sp.status = 'suggested' DESC LIMIT 1""", (segment_id,)).fetchone()
-        if row is None:
-            raise KeyError(f"No segment s{segment_id}")
-        return dict(row)
-
-    def claim(self, request, conn):
-        data = claims.get(conn, request.path_params["claim_id"])
-        row = self._claim_row(conn, data["claim"]["id"])
-        by = self._claim_row(conn, row["replaced_by"]) if row["replaced_by"] else None
-        return self.page("claim.html", data=data, claim=row, by=by, replaced=links.replaced(conn, row["id"]))
-
-    def link_decide(self, request, conn, form):
-        link_id = request.path_params["link_id"]
-        action = str(form.get("action", ""))
-        with conn:
-            if action == "settle":
-                links.settle(conn, link_id)
-            elif action == "dismiss":
-                links.dismiss(conn, link_id)
-            elif action == "merge":
-                links.merge(conn, link_id, _int(form.get("keep"), 0))
-            else:
-                raise ValueError(f"Unknown action {action}")
-        if _fragment(request):
-            return self.page("_link.html", link=links.link_view(conn, link_id), done=action,
-                             here=_next(form, "/review"))
-        return RedirectResponse(_next(form, "/review"), 303)
-
-    def claim_review(self, request, conn, form):
+    def note(self, request, conn, form):
         claim_id = request.path_params["claim_id"]
-        action = str(form.get("action", ""))
+        before = notes.one(conn, claim_id)
         with conn:
-            if action == "keep":
-                claims.keep_despite_change(conn, claim_id)
-            else:
-                claims.review(conn, claim_id, action, str(form.get("text") or "") or None)
-        if _fragment(request) and form.get("link"):  # undone from a link row: show the pair again
-            return self.page("_link.html", link=links.link_view(conn, _int(form.get("link"), 0)),
-                             here=_next(form, "/review"))
+            notes.act(conn, claim_id, str(form.get("action", "")), text=str(form.get("text") or ""),
+                      was=str(form.get("was") or ""), link_id=_int(form.get("link"), 0))
         if _fragment(request):
-            return self.page("_claim.html", claim=self._claim_row(conn, claim_id), done=action,
-                             here=_next(form, f"/claims/{claim_id}"))
-        return RedirectResponse(_next(form, f"/claims/{claim_id}"), 303)
+            return self.page("_note.html", n=notes.one(conn, claim_id), was=before["was"], here=_next(form))
+        return RedirectResponse(_next(form), 303)
 
     def segment_decide(self, request, conn, form):
         segment_id = request.path_params["segment_id"]
@@ -310,14 +253,7 @@ class App:
                 projects.move_segment(conn, segment_id, project or None)
             else:
                 projects.decide(conn, segment_id, project, accept=form.get("action") == "accept")
-        if _fragment(request):
-            return self.page("_segment.html", seg=self._segment(conn, segment_id), done=form.get("action"),
-                             here=_next(form, "/review"))
-        return RedirectResponse(_next(form, "/review"), 303)
-
-    def project_list(self, request, conn):
-        return self.page("projects.html", projects=projects.summary(conn),
-                         candidates=projects.candidates(conn, min_items=1))
+        return RedirectResponse(_next(form), 303)
 
     def project_add(self, request, conn, form):
         with conn:
@@ -329,57 +265,68 @@ class App:
         with conn:
             if form.get("action") == "dismiss":
                 projects.dismiss_candidate(conn, name)
-                return RedirectResponse("/projects", 303)
+                return RedirectResponse("/", 303)
             target, _ = projects.accept_candidate(conn, name, as_name=str(form.get("as") or "").strip() or None,
                                                   description=str(form.get("description", "")))
         return RedirectResponse(f"/projects/{quote(target, safe='')}", 303)
 
     def project(self, request, conn):
         project = projects.get(conn, request.path_params["name"])
-        rows = claims.listing(conn, project=project["name"], limit=1000)
-        groups = [(title, [r for r in rows if r["type"] == t]) for t, title in SECTIONS]
-        return self.page("project.html", project=project, groups=[g for g in groups if g[1]],
-                         n_claims=len(rows), n_unreviewed=sum(r["status"] == "unreviewed" for r in rows),
-                         brief=briefs.build(conn, project["name"]))
+        found = notes.of_project(conn, project["id"])
+        by_type = {t: [n for n in found if n["type"] == t] for t, _ in SECTIONS}
+        maybe = conn.execute(
+            """SELECT s.id, s.topic, s.summary, s.item_id, s.first_unit FROM segment_projects sp
+               JOIN segments s ON s.id = sp.segment_id
+               WHERE sp.project_id = ? AND sp.status = 'suggested' ORDER BY s.id DESC LIMIT 5""",
+            (project["id"],)).fetchall()
+        return self.page("project.html", project=project, brief=briefs.build(conn, project["name"], sessions=3),
+                         main=[("Decisions", by_type["decision"]), ("Open questions", by_type["open_question"])],
+                         more=[(title, by_type[t]) for t, title in MORE if by_type[t]], show_first=SHOW_FIRST,
+                         any_left_out=any(not n["shared"] for n in found), maybe=maybe)
 
     # ------------------------------------------------------------ questions
 
-    def ask_page(self, request, conn):
-        return self.page("ask.html", question="", project="", answer=None, projects=projects.active(conn),
-                         model=config.load().models.for_task("answers"))
-
     def ask(self, request, conn, form):
+        """Answer what is in the box. Only ever on request: this can send excerpts to a model."""
         question = str(form.get("q", "")).strip()
-        project = str(form.get("project", "")) or None
+        if not question:
+            raise ValueError("Type a question first.")
         settings = config.load()
         model = settings.models.for_task("answers")
-        ctx = dict(question=question, project=project or "", projects=projects.active(conn), model=model)
-        if not question:
-            return self.page("ask.html", answer=None, **ctx)
         with self.embed_lock:
-            sources, enough = answers.retrieve(conn, question, embedder=self.embedder, project=project,
+            sources, enough = answers.retrieve(conn, question, embedder=self.embedder,
                                                max_meaning_distance=settings.search.max_meaning_distance)
+        ctx: dict = {"q": question, "assistant": False}
         if not enough:
-            return self.page("ask.html", answer=answers.Answer(question, "not_found"), **ctx)
-        if llm.provider(model) == "assistant":
-            return self.page("ask.html", answer=None, assistant=True, sources=sources, **ctx)
-        client = llm.client_for(model, settings.models.local_url)
-        answer = answers.answer(question, sources, client, model)
-        return self.page("ask.html", answer=answer, cost=llm.cost(model, answer.input_tokens, answer.output_tokens),
-                         **ctx)
+            ctx["answer"] = answers.Answer(question, "not_found")
+        elif llm.provider(model) == "assistant":
+            ctx["assistant"] = True
+        else:
+            try:
+                client = llm.client_for(model, settings.models.local_url)
+                ctx["answer"] = answers.answer(question, sources, client, model)
+            except llm.NoCredentials:  # no key: Claude can still answer, through the User's subscription
+                ctx.update(assistant=True, no_key=True)
+        if _fragment(request):
+            return self.page("_answer.html", **ctx)
+        return self.page("home.html", **{**self._view(conn, question), **ctx, "answered": True})
 
     # ------------------------------------------------------------ settings, backups, export
 
     def settings_page(self, request, conn, saved: str = ""):
         m = config.load().models
-        rows = [("default", "Every job without its own choice", m.default)]
-        rows += [(task, about, getattr(m, task)) for task, about in config.TASKS.items()]
         db_file = backup.db_file(conn)
-        return self.page("settings.html", rows=rows, choices=llm.choices(m.local_url), saved=saved,
-                         backups=backup.listing(db_file) if db_file else [], config_file=config.config_file())
+        found = backup.listing(db_file) if db_file else []
+        total = conn.execute("SELECT count(*) FROM items WHERE status = 'active'").fetchone()[0]
+        return self.page("settings.html", default=m.default, choices=llm.choices(m.local_url), saved=saved,
+                         rows=[(task, about, getattr(m, task)) for task, about in config.TASKS.items()],
+                         last_backup=found[0].made if found else None, about_you=notes.about_you(conn),
+                         total=total, unread=len({w.item_id for w in extract.plan(conn)}))
 
     def settings_models(self, request, conn, form):
         for key in ("default", *config.TASKS):
+            if key not in form:
+                continue
             value = str(form.get(key, "")).strip()
             if key == "default" and not value:
                 value = config.DEFAULT_MODEL
@@ -402,28 +349,17 @@ class App:
         return FileResponse(report.path, filename=report.path.name, media_type="application/zip",
                             background=BackgroundTask(shutil.rmtree, tmp, ignore_errors=True))
 
-    def _pack(self, request, conn) -> tuple[sqlite3.Row, str, int, bool]:
-        project = projects.get(conn, request.path_params["name"])
-        budget = _int(request.query_params.get("budget"), packs.DEFAULT_BUDGET)
-        budget = budget if budget in PACK_BUDGETS else packs.DEFAULT_BUDGET
-        reviewed = request.query_params.get("reviewed") == "1"
-        text = packs.build(conn, project["name"], max_tokens=budget, include_unreviewed=not reviewed)
-        return project, text, budget, reviewed
-
-    def pack(self, request, conn):
-        project, text, budget, reviewed = self._pack(request, conn)
-        return self.page("pack.html", project=project, text=text, budget=budget, reviewed=reviewed,
-                         budgets=PACK_BUDGETS, tokens=len(text) // packs.CHARS_PER_TOKEN)
-
     def pack_md(self, request, conn):
-        project, text, _, _ = self._pack(request, conn)
+        project = projects.get(conn, request.path_params["name"])
         filename = "".join(c if c.isalnum() else "-" for c in project["name"]).strip("-") or "project"
-        return Response(text, media_type="text/markdown; charset=utf-8",
+        return Response(packs.build(conn, project["name"]), media_type="text/markdown; charset=utf-8",
                         headers={"content-disposition": f'attachment; filename="{filename}-context.md"'})
 
     def capture(self, request, conn, form):
         text = str(form.get("text", "")).strip()
         url = str(form.get("url", "")).strip()
+        if not url and text.startswith(("http://", "https://")) and len(text.split()) == 1:
+            url, text = text, ""  # a bare link typed into the box
         with conn:
             if url:
                 if not url.startswith(("http://", "https://")):
@@ -432,7 +368,7 @@ class App:
             elif text:
                 item_id = library.capture_text(conn, text)
             else:
-                raise ValueError("Write something to capture, or give a link")
+                raise ValueError("Write something to save first.")
         return RedirectResponse(f"/items/{item_id}", 303)
 
 
@@ -441,21 +377,14 @@ def create_app(connect: Callable[[], sqlite3.Connection], *, token: str, hosts: 
     a = App(connect, embedder)
     routes = [
         Route("/", a.run(a.home)),
-        Route("/search", a.run(a.search)),
         Route("/items/{item_id:int}", a.run(a.item)),
-        Route("/review", a.run(a.review)),
-        Route("/claims/{claim_id:int}", a.run(a.claim)),
-        Route("/claims/{claim_id:int}/review", a.run_form(a.claim_review), methods=["POST"]),
+        Route("/notes/{claim_id:int}", a.run_form(a.note), methods=["POST"]),
         Route("/segments/{segment_id:int}/decide", a.run_form(a.segment_decide), methods=["POST"]),
-        Route("/links/{link_id:int}/decide", a.run_form(a.link_decide), methods=["POST"]),
-        Route("/projects", a.run(a.project_list)),
         Route("/projects", a.run_form(a.project_add), methods=["POST"]),
         Route("/candidates", a.run_form(a.candidate), methods=["POST"]),
         Route("/projects/{name:path}/pack.md", a.run(a.pack_md)),
-        Route("/projects/{name:path}/pack", a.run(a.pack)),
         Route("/projects/{name:path}", a.run(a.project)),
         Route("/capture", a.run_form(a.capture), methods=["POST"]),
-        Route("/ask", a.run(a.ask_page)),
         Route("/ask", a.run_form(a.ask), methods=["POST"]),
         Route("/settings", a.run(lambda req, conn: a.settings_page(req, conn, req.query_params.get("saved", "")))),
         Route("/settings/models", a.run_form(a.settings_models), methods=["POST"]),

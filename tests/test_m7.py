@@ -398,21 +398,32 @@ def client(trailhead, embedder):
 def test_web_ask(client, monkeypatch):
     fake = FakeAnswerer({"answerable": True, "sentences": [{"text": "SQLite <b>now</b>.", "sources": [1]}]})
     monkeypatch.setattr(llm, "client_for", lambda *a, **k: fake)
-    assert "Ask your library" in client.get("/ask").text
     page = client.post("/ask", data={"q": "which database storage for Trailhead"}).text
-    assert "SQLite &lt;b&gt;now&lt;/b&gt;." in page and 'href="#s1"' in page and "/claims/" in page
+    assert "SQLite &lt;b&gt;now&lt;/b&gt;." in page and 'href="#s1"' in page and "/items/" in page
+    fragment = client.post("/ask", data={"q": "which database storage"}, headers={"HX-Request": "true"}).text
+    assert "<html" not in fragment and "SQLite" in fragment
     assert "have that in your library" in client.post("/ask", data={"q": "favourite pizza"}).text
     config.set_value("models", "answers", "assistant")
     page = client.post("/ask", data={"q": "which database storage"}).text
-    assert "connected assistant" in page and len(fake.prompts) == 1
+    assert "Paste this into Claude" in page and len(fake.prompts) == 2
 
 
-def test_web_shows_model_errors_as_a_page(client, monkeypatch):
+def test_web_without_a_key_offers_the_subscription_route(client, monkeypatch):
     def no_key(*a, **k):
         raise llm.NoCredentials(llm.NO_CREDENTIALS)
     monkeypatch.setattr(llm, "client_for", no_key)
     r = client.post("/ask", data={"q": "which database storage"})
-    assert r.status_code == 503 and "ant auth login" in r.text and "Settings" in r.text
+    assert r.status_code == 200 and "Paste this into Claude" in r.text and "humtaar key set" in r.text
+
+
+def test_web_shows_model_errors(client, monkeypatch):
+    def down(*a, **k):
+        raise llm.ModelError("The local server isn't running.")
+    monkeypatch.setattr(llm, "client_for", down)
+    r = client.post("/ask", data={"q": "which database storage"})
+    assert r.status_code == 503 and "isn&#39;t running" in r.text and "Settings" in r.text
+    r = client.post("/ask", data={"q": "which database storage"}, headers={"HX-Request": "true"})
+    assert r.status_code == 503 and "isn&#39;t running" in r.text and "<html" not in r.text
 
 
 def test_web_settings_choose_models(client):
@@ -428,7 +439,7 @@ def test_web_settings_choose_models(client):
 
 def test_web_backup_and_export(client):
     assert client.post("/backups", follow_redirects=False).status_code == 303
-    assert "manual" in client.get("/settings").text
+    assert "Last backup" in client.get("/settings").text
     r = client.post("/export")
     assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
     assert "attachment" in r.headers["content-disposition"]

@@ -1,0 +1,38 @@
+{% macro act(n, action, label, here, cls="", link="") %}
+<form method="post" action="/notes/{{ n.id }}" data-swap="#n{{ n.id }}">
+  <input type="hidden" name="action" value="{{ action }}"><input type="hidden" name="next" value="{{ here }}">
+  {% if action == "undo" %}<input type="hidden" name="was" value="{{ link }}">{% elif link %}<input type="hidden" name="link" value="{{ link }}">{% endif %}
+  <button{% if cls %} class="{{ cls }}"{% endif %}>{{ label }}</button>
+</form>
+{% endmacro %}
+{% if n.retired %}
+<li id="n{{ n.id }}" class="gone"><span>{{ "Removed." if n.status == "rejected" else "Replaced by the newer note." }}</span>
+  {{ act(n, "undo", "Undo", here, "quiet", was | default("")) }}</li>
+{% else %}
+<li id="n{{ n.id }}"{% if not n.shared %} class="out"{% endif %}>
+  <details>
+    <summary>{{ n.text }}{% if n.newer %} <span class="muted">· may be out of date</span>{% endif %} <span class="muted">{{ n.valid_at | day }}</span></summary>
+    <div class="panel">
+    {% for s in n.sources %}
+      <blockquote>“{{ s.quote }}” <a href="/items/{{ s.item_id }}?{% if not s.current %}v={{ s.version }}&amp;{% endif %}m={{ s.part }}#m{{ s.part }}">See the conversation</a></blockquote>
+    {% endfor %}
+    {% if n.newer %}
+      <p>A newer note says: {{ n.newer.text }}</p>
+      <div class="row">{{ act(n, "replace", "Keep only the newer one", here, "", n.newer.link_id) }}{{ act(n, "keep_both", "Keep both", here, "quiet", n.newer.link_id) }}</div>
+    {% endif %}
+    {% if n.why_not %}
+      <div class="row"><span class="muted">{{ n.why_not }} It's left out when you copy the context.</span>{{ act(n, "include", "Include it", here) }}</div>
+    {% endif %}
+      <div class="row tools">
+        <details><summary class="muted">Edit</summary>
+          <form method="post" action="/notes/{{ n.id }}" data-swap="#n{{ n.id }}">
+            <input type="hidden" name="action" value="edit"><input type="hidden" name="next" value="{{ here }}">
+            <textarea name="text" rows="3" aria-label="Edit this note">{{ n.text }}</textarea>
+            <button>Save</button>
+          </form></details>
+        {{ act(n, "remove", "Remove", here, "quiet") }}
+      </div>
+    </div>
+  </details>
+</li>
+{% endif %}
