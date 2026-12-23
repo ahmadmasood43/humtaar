@@ -1,10 +1,11 @@
 import re
+import socket
 
 import pytest
 from starlette.testclient import TestClient
 
 from fake_claude import DEMO_SCRIPTS, FakeClaude
-from humtaar import claims, db, extract, library, projects, web
+from humtaar import claims, cli, db, extract, library, projects, web
 
 TOKEN = "test-token"
 BASE = "http://127.0.0.1:8765"
@@ -224,3 +225,71 @@ def test_capture_text_and_link(client, library_conn):
     assert 'href="https://example.com/a"' in client.get(r.headers["location"]).text
     assert client.post("/capture", data={"url": "javascript:alert(1)"}).status_code == 400
     assert client.post("/capture", data={}).status_code == 400
+
+
+# ---------------------------------------------------------------- starting up
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """Run `humtaar ui` without serving; yields the ports it would have served on."""
+    ports = []
+
+    def fake_run(self, sockets=None):
+        ports.append(sockets[0].getsockname()[1])
+        sockets[0].close()
+
+    monkeypatch.setattr("uvicorn.Server.run", fake_run)
+    return ports
+
+
+@pytest.fixture
+def busy_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        yield s.getsockname()[1]
+
+
+def test_a_busy_default_port_moves_to_a_free_one(monkeypatch, capsys, started, busy_port):
+    monkeypatch.setattr(cli, "UI_PORT", busy_port)
+    assert cli.main(["ui", "--no-browser"]) == 0
+    out = capsys.readouterr().out
+    assert busy_port < started[0] < busy_port + 10
+    assert f"Using {started[0]} instead" in out
+    assert f"http://127.0.0.1:{started[0]}/login" in out
+
+
+def test_a_busy_chosen_port_is_refused_without_a_link(capsys, started, busy_port):
+    assert cli.main(["ui", "--no-browser", "--port", str(busy_port)]) == 1
+    out = capsys.readouterr()
+    assert "already in use" in out.err and "/login" not in out.out
+    assert started == []
+
+
+def test_an_impossible_port_is_explained(capsys, started):
+    assert cli.main(["ui", "--no-browser", "--port", "70000"]) == 1
+    assert "not a valid port" in capsys.readouterr().err
+
+
+def test_two_running_copies_keep_separate_logins(library_conn):
+    a = web.create_app(db.connect, token="a", hosts={"127.0.0.1:8765"})
+    b = web.create_app(db.connect, token="b", hosts={"127.0.0.1:8766"})
+    first = TestClient(a, base_url="http://127.0.0.1:8765")
+    first.get("/login?token=a", follow_redirects=False)
+    second = TestClient(b, base_url="http://127.0.0.1:8766", cookies=first.cookies)
+    second.get("/login?token=b", follow_redirects=False)
+    both = dict(second.cookies)
+    assert len(both) == 2
+    assert TestClient(a, base_url="http://127.0.0.1:8765", cookies=both).get("/").status_code == 200
+    assert TestClient(b, base_url="http://127.0.0.1:8766", cookies=both).get("/").status_code == 200
+
+
+def test_ctrl_c_stops_quietly(monkeypatch, capsys):
+    def interrupted(self, sockets=None):
+        sockets[0].close()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("uvicorn.Server.run", interrupted)
+    assert cli.main(["ui", "--no-browser", "--port", "0"]) == 0
+    assert "Stopped." in capsys.readouterr().out

@@ -271,6 +271,8 @@ humtaar ui
 
 This opens Humtaar in your browser. You can search everything, ask questions, read any conversation at a cited message, work through the review inbox, see where you left off on a project, look at its claims and copy its context pack. You can capture a quick note or link, choose models, make a backup and download an export.
 
+If port 8765 is busy, Humtaar uses the next free one and says so. `--port` picks a port yourself.
+
 The interface listens on `127.0.0.1` only, so nothing else on your network can reach it. Each run makes a new secret link, and every page needs it: other programs on your computer and web pages you visit can't read or change your library through it. Host names other than `127.0.0.1` and `localhost` are refused, which stops DNS-rebinding attacks, and so are changes sent from other sites. Stop it with Ctrl+C; the link then stops working.
 
 Every page works as plain HTML. A small script (no build step, nothing loaded from the internet) adds updates in place and search as you type.

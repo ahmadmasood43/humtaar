@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import getpass
+import socket
 import sqlite3
 import sys
 from pathlib import Path
@@ -130,6 +132,34 @@ def cmd_sync(args, conn, settings):
         _index(conn, settings)
 
 
+UI_PORT = 8765
+
+
+def _claim_port(wanted: int | None) -> socket.socket:
+    """A listening socket on this computer only. Without a chosen port, try the usual
+    one and then the next few; a port the user asked for is used or refused."""
+    ports = [wanted] if wanted is not None else range(UI_PORT, UI_PORT + 10)
+    for port in ports:
+        if not 0 <= port <= 65535:
+            raise ValueError(f"{port} is not a valid port (use 0 to 65535).")
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if sys.platform != "win32":  # there it would allow sharing a port that is in use
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port))
+            sock.listen(128)
+            return sock
+        except OSError as exc:
+            sock.close()
+            if exc.errno == errno.EADDRINUSE:
+                continue
+            raise ValueError(f"Can't use port {port}: {exc.strerror}.") from exc
+    if wanted is not None:
+        raise ValueError(f"Port {wanted} is already in use, perhaps by another `humtaar ui`. "
+                         "Stop that one, or leave out --port to use a free one.")
+    raise ValueError(f"Ports {ports[0]} to {ports[-1]} are all in use. Choose another with --port.")
+
+
 def cmd_ui(args, conn, settings):
     import webbrowser
 
@@ -137,17 +167,24 @@ def cmd_ui(args, conn, settings):
 
     from . import web
 
+    sock = _claim_port(args.port)  # before the link is printed, so the link always works
+    port = sock.getsockname()[1]
     backup.daily(conn)
     token = web.new_token()
-    hosts = {f"127.0.0.1:{args.port}", f"localhost:{args.port}"}
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     app = web.create_app(db.connect, token=token, hosts=hosts, embedder=_embedder(settings))
-    url = f"http://127.0.0.1:{args.port}/login?token={token}"
+    url = f"http://127.0.0.1:{port}/login?token={token}"
+    if args.port is None and port != UI_PORT:
+        print(f"Port {UI_PORT} is already in use, perhaps by another `humtaar ui`. Using {port} instead.")
     print("Humtaar is running on this computer only. Open:")
     print(f"  {url}")
     print("The link works until you stop this command (Ctrl+C). Don't share it.", flush=True)
     if not args.no_browser:
         webbrowser.open(url)
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    try:
+        uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[sock])
+    except KeyboardInterrupt:
+        print("Stopped.")
 
 
 def cmd_watch(args, conn, settings):
@@ -364,7 +401,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_delete)
 
     s = sub.add_parser("ui", help="Open the web interface in your browser (this computer only)")
-    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--port", type=int,
+                   help=f"Use exactly this port (default: {UI_PORT}, or the next free one)")
     s.add_argument("--no-browser", action="store_true", help="Print the link without opening it")
     s.set_defaults(func=cmd_ui)
 

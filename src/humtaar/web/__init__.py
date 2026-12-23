@@ -46,6 +46,11 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PACK_BUDGETS = (2000, 4000, 8000)
 
 
+def cookie_name(request: Request) -> str:
+    """Browsers share cookies between ports, so each running copy needs its own name."""
+    return f"{COOKIE}_{request.url.port or 80}"
+
+
 # ---------------------------------------------------------------- security
 
 
@@ -76,10 +81,10 @@ class Guard:
                 await _locked()(scope, receive, send)
                 return
             response = RedirectResponse("/", 303)
-            response.set_cookie(COOKIE, self.token, httponly=True, samesite="strict", path="/")
+            response.set_cookie(cookie_name(request), self.token, httponly=True, samesite="strict", path="/")
             await response(scope, receive, send)
             return
-        cookie = request.cookies.get(COOKIE, "")
+        cookie = request.cookies.get(cookie_name(request), "")
         bearer = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
         if not (secrets.compare_digest(cookie, self.token) or secrets.compare_digest(bearer, self.token)):
             await _locked()(scope, receive, send)
