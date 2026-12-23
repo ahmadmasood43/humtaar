@@ -138,12 +138,23 @@ def _windows(all_units: list[Unit], start: int, max_chars: int = MAX_WINDOW_CHAR
     return out
 
 
-def _only_grew(conn: sqlite3.Connection, old_version: int, new_units: list[Unit], done: int) -> bool:
-    """True if the first `done` units of the old version are unchanged in the new one."""
-    old_units = units.for_version(conn, old_version)
-    if len(old_units) < done or len(new_units) < done:
-        return False
-    return all(a.text == b.text and a.part == b.part for a, b in zip(old_units[:done], new_units[:done]))
+def _resume_at(conn: sqlite3.Connection, old_version: int, new_units: list[Unit], done: int) -> int:
+    """Where to go on in a new Version: 0 if anything already read has changed.
+
+    A session imported mid-reply ends in a message that is longer the next time. That one is
+    read again; everything before it stands.
+    """
+    old = units.for_version(conn, old_version)[:done]
+    if not old or len(old) < done or len(new_units) < done:
+        return 0
+    same = [a.text == b.text and a.part == b.part for a, b in zip(old, new_units)]
+    if not all(same[:-1]):
+        return 0
+    if same[-1]:
+        return done
+    before, after = old[-1], new_units[done - 1]
+    grew = before.part == after.part and before.start == after.start and after.text.startswith(before.text)
+    return done - 1 if grew else 0
 
 
 def plan(conn: sqlite3.Connection, *, item_ids: list[int] | None = None,
@@ -172,8 +183,8 @@ def plan(conn: sqlite3.Connection, *, item_ids: list[int] | None = None,
         if r["done_version"] is not None and r["prompt_version"] == PROMPT_VERSION:
             if r["done_version"] == r["current_version_id"]:
                 start = r["units_done"]
-            elif _only_grew(conn, r["done_version"], all_units, r["units_done"]):
-                start = r["units_done"]
+            else:
+                start = _resume_at(conn, r["done_version"], all_units, r["units_done"])
         if start >= len(all_units):
             continue
         topics = [t["topic"] for t in conn.execute(
@@ -315,6 +326,10 @@ def apply(conn: sqlite3.Connection, run_id: int, data: dict) -> Applied:
     else:
         kept = []
         conn.execute("UPDATE segments SET version_id = ? WHERE item_id = ?", (version_id, item_id))
+        # A message that grew is read again: it moves to the new Segments.
+        conn.execute("DELETE FROM segments WHERE item_id = ? AND first_unit >= ?", (item_id, first))
+        conn.execute("UPDATE segments SET last_unit = ? WHERE item_id = ? AND last_unit >= ?",
+                     (first - 1, item_id, first))
 
     seg_ids: list[tuple[dict, int]] = []
     for s in _segments_in_order(data.get("segments", []), first, last):

@@ -118,6 +118,26 @@ def test_a_grown_conversation_is_extracted_only_from_the_new_messages(conn, demo
     assert versions == {current}, "old citations moved to the new version"
 
 
+def test_a_session_imported_mid_reply_goes_on_from_the_reply_that_grew(conn, demo):
+    run(conn)
+    before = claim_texts(conn)
+    demo["data"][0]["chat_messages"][-1]["content"][0]["text"] += " One more thing: the demo moved to December 5."
+    demo["path"].write_text(json.dumps(demo["data"]), encoding="utf-8")
+    library.import_export(conn, demo["path"])
+
+    (work,) = extract.plan(conn)
+    assert (work.first, work.last) == (5, 5)
+    scripts = {"Trailhead: simplify storage": lambda f, l, p: {
+        "segments": [segment(f, l, "demo date", work="Trailhead app")],
+        "claims": [claim(5, "the demo moved to December 5", "commitment", "Demo moved to 2026-12-05.")]}}
+    extract.run_now(conn, FakeClaude(scripts), [work], MODEL, EFFORT)
+    assert claim_texts(conn) == before | {"Demo moved to 2026-12-05."}, "nothing read before is lost"
+    spans = [tuple(r) for r in conn.execute(
+        "SELECT first_unit, last_unit FROM segments WHERE item_id = ? ORDER BY first_unit", (demo["storage_item"],))]
+    assert spans == [(0, 4), (5, 5)]
+    assert extract.plan(conn) == []
+
+
 def test_deleting_an_item_deletes_its_claims_segments_and_runs(conn, demo):
     run(conn)
     library.delete_item(conn, demo["storage_item"])
