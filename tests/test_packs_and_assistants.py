@@ -43,6 +43,41 @@ def test_reviewing_changes_the_pack(trailhead):
     assert "(unreviewed)" not in packs.build(trailhead, "Trailhead", include_unreviewed=False)
 
 
+def test_results_only_an_ai_reported_go_in_labelled(trailhead):
+    k = by_text(trailhead, "Trailhead uses SQLite with Litestream.")
+
+    def ai(**changes):
+        row = {"type": "progress", "confidence": "high", "scope": "project", "origin": "extraction",
+               "asserted_by": "assistant_unconfirmed"} | changes
+        with trailhead:
+            trailhead.execute(f"UPDATE claims SET {', '.join(f'{c} = ?' for c in row)} WHERE id = ?",
+                              (*row.values(), k["id"]))
+        return packs.build(trailhead, "Trailhead")
+
+    for kind in ("progress", "open_question", "fact"):
+        pack = ai(type=kind)
+        assert f"- {k['text']} (reported by an AI) [" in pack and "I have not confirmed them" in pack
+    assert k["text"] not in packs.build(trailhead, "Trailhead", include_unreviewed=False)
+    for left_out in ({"type": "decision"}, {"type": "constraint"}, {"type": "idea"}, {"confidence": "medium"},
+                     {"scope": "personal", "type": "fact"}, {"origin": "assistant_proposal"}):
+        assert k["text"] not in ai(**left_out), left_out
+    ai()
+    claims.review(trailhead, k["id"], "confirm")
+    assert f"- {k['text']} [" in packs.build(trailhead, "Trailhead"), "no label once the User agrees"
+
+
+def test_ai_reports_never_push_out_the_users_own_notes(trailhead):
+    k = by_text(trailhead, "Trailhead uses SQLite with Litestream.")
+    with trailhead:
+        trailhead.execute("UPDATE claims SET type = 'open_question', asserted_by = 'assistant_unconfirmed',"
+                          " text = ? WHERE id = ?", ("An AI report. " * 200, k["id"]))
+        trailhead.execute("UPDATE claims SET scope = 'personal', type = 'fact' WHERE text = ?",
+                          ("Demo for Bilal by 2026-11-30.",))
+    pack = packs.build(trailhead, "Trailhead", max_tokens=600)
+    assert "An AI report." not in pack and "left out to keep this short" in pack
+    assert "Trailhead drops Postgres." in pack and "## About me" in pack and "## Recent activity" in pack
+
+
 def test_personal_claims_appear_in_every_pack(trailhead):
     k = by_text(trailhead, "Trailhead uses SQLite with Litestream.")
     with trailhead:

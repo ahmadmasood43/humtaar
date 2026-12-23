@@ -22,6 +22,8 @@
     {% endif %}
     {% if n.why_not %}
       <div class="row"><span class="muted">{{ n.why_not }} It's left out when you copy the context.</span>{{ act(n, "include", "Include it", here) }}</div>
+    {% elif n.by_ai %}
+      <div class="row"><span class="muted">An AI reported this. It's labelled that way when you copy the context.</span>{{ act(n, "include", "It's right", here) }}</div>
     {% endif %}
       <div class="row tools">
         <details><summary class="muted">Edit</summary>

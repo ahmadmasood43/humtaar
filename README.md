@@ -287,7 +287,7 @@ humtaar
 
 One box, your projects, and a Settings page. Searching never uses a model; **Answer from my history** does, and only when you press it. Without an API key, it gives you the question to paste into Claude instead.
 
-What you see in a project are the *claims* described above, called notes in the app. There is no queue to work through: fix or remove a note when you come across one that is wrong. Grey notes are left out when you copy the context, usually because only the AI said them; open one to include it.
+What you see in a project are the *claims* described above, called notes in the app. There is no queue to work through: fix or remove a note when you come across one that is wrong. Results an AI reported are copied with a label saying so. Grey notes are left out, usually because they are an AI's own suggestion; open one to include it.
 
 If port 8765 is busy, Humtaar uses the next free one and says so. `--port` picks a port yourself.
 
@@ -304,7 +304,7 @@ uv run humtaar pack Trailhead               # print it; paste it into any chat
 uv run humtaar pack Trailhead -o pack.md --max-tokens 2000
 ```
 
-A pack lists the project's decisions, constraints, commitments, open questions and progress, then your general working preferences, each with a numbered source quote. It includes claims you confirmed or edited, plus high-confidence things you said yourself (marked *unreviewed*, or *checked by an assistant* if you had one check them against their sources); it never includes suggestions only an assistant made, lower-confidence claims, or claims whose source text has changed. Building a pack calls no model and costs nothing.
+A pack lists the project's decisions, constraints, commitments, open questions and progress, then your general working preferences, each with a numbered source quote. It includes claims you confirmed or edited, plus high-confidence things you said yourself (marked *unreviewed*, or *checked by an assistant* if you had one check them against their sources); high-confidence results, open questions and facts that only an AI reported are added after your own notes, marked *reported by an AI*. It never includes decisions, rules or ideas that only an AI stated, lower-confidence claims, or claims whose source text has changed. What doesn't fit is counted at the end. Building a pack calls no model and costs nothing.
 
 ### Connected to Claude (MCP)
 

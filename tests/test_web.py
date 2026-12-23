@@ -193,6 +193,16 @@ def test_what_only_the_ai_said_is_shared_only_once_the_user_includes_it(client, 
     assert k["text"] in client.get("/projects/Trailhead/pack.md").text
 
 
+def test_an_ai_report_is_shared_and_says_so(client, library_conn):
+    k = by_text(library_conn, "Trailhead drops Postgres.")
+    with library_conn:
+        library_conn.execute("UPDATE claims SET asserted_by = 'assistant_unconfirmed', type = 'progress' WHERE id = ?",
+                             (k["id"],))
+    assert "An AI reported this." in client.get("/projects/Trailhead").text
+    r = client.post(f"/notes/{k['id']}", data={"action": "include"}, headers=HX)
+    assert "An AI reported this." not in r.text and 'class="out"' not in r.text
+
+
 def test_including_a_note_whose_source_changed(client, library_conn):
     k = by_text(library_conn, "Trailhead drops Postgres.")
     with library_conn:

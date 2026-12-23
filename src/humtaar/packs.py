@@ -4,8 +4,9 @@ Built from Claims, without a model call, so it costs nothing and says only what
 the Claims say. What goes in:
 - Claims the User confirmed or edited;
 - high-confidence Claims the User stated, marked "unreviewed" or "checked by an assistant";
-never suggestions only an Assistant made, lower-confidence Claims, or stale ones.
-When over budget, the least important material is left out first.
+- high-confidence results, open questions and facts only an Assistant reported, marked "reported by an AI";
+never decisions, rules or ideas only an Assistant stated, lower-confidence Claims, or stale ones.
+When over budget, what an AI reported is left out first, then the least important material.
 """
 
 from __future__ import annotations
@@ -32,12 +33,20 @@ SECTIONS = [
     ("fact", "Background"),
     ("idea", "Ideas not yet decided"),
 ]
+AI_PRIORITY = 100  # after everything of the User's own, and Recent activity
 PERSONAL = [("preference", "How I like to work"), ("fact", "About me")]
 SOURCE_NAMES = {"chatgpt": "ChatGPT chat", "claude": "Claude chat", "claude_code": "Claude Code session", "notes_folder": "note", "capture": "capture"}
 
-# An assistant's check does not let in what only an assistant said.
-_INCLUDED = """((k.status IN ('confirmed', 'edited') AND k.reviewed_by IS NOT 'assistant')
-                OR (k.status IN ('unreviewed', 'confirmed', 'edited') AND k.confidence = 'high' AND k.asserted_by = 'user'))"""
+AI_REPORTED = "reported by an AI"
+_VOUCHED = "(k.status IN ('confirmed', 'edited') AND k.reviewed_by IS NOT 'assistant')"
+# What happened, not what to do: an Assistant's decisions, rules and ideas wait for the User, and so
+# does anything a connected Assistant proposed itself.
+_AI_REPORTED = f"""(NOT {_VOUCHED} AND k.status IN ('unreviewed', 'confirmed', 'edited') AND k.confidence = 'high'
+                    AND k.asserted_by = 'assistant_unconfirmed' AND k.scope = 'project'
+                    AND k.type IN ('progress', 'open_question', 'fact') AND k.origin IS NOT 'assistant_proposal')"""
+_INCLUDED = f"""({_VOUCHED}
+                OR (k.status IN ('unreviewed', 'confirmed', 'edited') AND k.confidence = 'high' AND k.asserted_by = 'user')
+                OR {_AI_REPORTED})"""
 
 
 @dataclass
@@ -54,7 +63,7 @@ def _rows(conn, project_id: int | None) -> list[sqlite3.Row]:
              f"""k.scope = 'project' AND EXISTS (SELECT 1 FROM segment_projects sp
                  WHERE sp.segment_id = k.segment_id AND sp.project_id = ? AND sp.status IN {ACTIVE})""")
     return conn.execute(
-        f"""SELECT k.*,
+        f"""SELECT k.*, {_AI_REPORTED} AS by_ai,
                    (SELECT json_object('quote', c.quote, 'title', v.title, 'kind', s.kind,
                                        'date', substr(coalesce(k.valid_at, i.created_at, ''), 1, 10),
                                        'item_id', c.item_id)
@@ -90,8 +99,9 @@ def build(conn: sqlite3.Connection, project_name: str, *, max_tokens: int = DEFA
         for offset, (claim_type, heading) in enumerate(sections):
             for r in rows:
                 if r["type"] == claim_type:
-                    lines.append(Line(first + offset, heading, r["text"],
-                                      json.loads(r["cite"]) if r["cite"] else None, review_note(r)))
+                    lines.append(Line(first + offset + (AI_PRIORITY if r["by_ai"] else 0), heading, r["text"],
+                                      json.loads(r["cite"]) if r["cite"] else None,
+                                      AI_REPORTED if r["by_ai"] else review_note(r)))
     if not include_unreviewed:
         lines = [l for l in lines if not l.note]
     recent = [Line(99, "Recent activity",
@@ -122,6 +132,9 @@ def build(conn: sqlite3.Connection, project_name: str, *, max_tokens: int = DEFA
     if any(l.note == "checked by an assistant" for l in kept):
         out[-1] = out[-1][:-1] + (" Items marked (checked by an assistant) were compared with their source "
                                   "by an AI assistant, not by me._")
+    if any(l.note == AI_REPORTED for l in kept):
+        out[-1] = out[-1][:-1] + (f" Items marked ({AI_REPORTED}) are what an AI told me in a chat; "
+                                  "I have not confirmed them._")
     sources: list[dict] = []
     for heading in [h for _, h in SECTIONS] + [h for _, h in PERSONAL] + ["Recent activity"]:
         group = [l for l in kept if l.section == heading]
@@ -141,6 +154,8 @@ def build(conn: sqlite3.Connection, project_name: str, *, max_tokens: int = DEFA
         out.append("\n".join(bullets))
     if not any(l.section != "Recent activity" for l in kept):
         out.append("_No reviewed or high-confidence claims for this project yet._")
+    if len(kept) < len(lines) + len(recent):
+        out.append(f"_{len(lines) + len(recent) - len(kept)} less important items were left out to keep this short._")
     if sources:
         out.append("## Sources\n\n" + "\n".join(
             f'[{n}] "{c["quote"]}" ({SOURCE_NAMES.get(c["kind"], c["kind"])} "{c["title"]}", '

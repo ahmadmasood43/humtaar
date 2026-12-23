@@ -7,10 +7,10 @@ import sqlite3
 
 from .. import claims, links
 from ..claims import RETIRED, _IS_STALE
-from ..packs import _INCLUDED
+from ..packs import _AI_REPORTED, _INCLUDED
 from ..projects import ACTIVE
 
-_COLS = f"""k.*, {_IS_STALE} AS is_stale, {_INCLUDED} AS vouched,
+_COLS = f"""k.*, {_IS_STALE} AS is_stale, {_INCLUDED} AS vouched, {_AI_REPORTED} AS by_ai,
     (SELECT json_group_array(json_object('quote', c.quote, 'title', v.title, 'item_id', c.item_id, 'part', c.part,
                                          'version', v.number, 'current', i.current_version_id = c.version_id))
      FROM citations c JOIN versions v ON v.id = c.version_id JOIN items i ON i.id = c.item_id
