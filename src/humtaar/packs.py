@@ -3,7 +3,7 @@
 Built from Claims, without a model call, so it costs nothing and says only what
 the Claims say. What goes in:
 - Claims the User confirmed or edited;
-- high-confidence Claims the User stated, marked "unreviewed";
+- high-confidence Claims the User stated, marked "unreviewed" or "checked by an assistant";
 never suggestions only an Assistant made, lower-confidence Claims, or stale ones.
 When over budget, the least important material is left out first.
 """
@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from . import projects
-from .claims import _IS_STALE
+from .claims import _IS_STALE, review_note
 from .projects import ACTIVE
 
 CHARS_PER_TOKEN = 4
@@ -35,8 +35,9 @@ SECTIONS = [
 PERSONAL = [("preference", "How I like to work"), ("fact", "About me")]
 SOURCE_NAMES = {"chatgpt": "ChatGPT chat", "claude": "Claude chat", "claude_code": "Claude Code session", "notes_folder": "note", "capture": "capture"}
 
-_INCLUDED = """(k.status IN ('confirmed', 'edited')
-                OR (k.status = 'unreviewed' AND k.confidence = 'high' AND k.asserted_by = 'user'))"""
+# An assistant's check does not let in what only an assistant said.
+_INCLUDED = """((k.status IN ('confirmed', 'edited') AND k.reviewed_by IS NOT 'assistant')
+                OR (k.status IN ('unreviewed', 'confirmed', 'edited') AND k.confidence = 'high' AND k.asserted_by = 'user'))"""
 
 
 @dataclass
@@ -45,7 +46,7 @@ class Line:
     section: str
     text: str
     citation: dict | None
-    reviewed: bool
+    note: str  # why the User has not vouched for it; empty if they have
 
 
 def _rows(conn, project_id: int | None) -> list[sqlite3.Row]:
@@ -90,12 +91,12 @@ def build(conn: sqlite3.Connection, project_name: str, *, max_tokens: int = DEFA
             for r in rows:
                 if r["type"] == claim_type:
                     lines.append(Line(first + offset, heading, r["text"],
-                                      json.loads(r["cite"]) if r["cite"] else None, r["status"] != "unreviewed"))
+                                      json.loads(r["cite"]) if r["cite"] else None, review_note(r)))
     if not include_unreviewed:
-        lines = [l for l in lines if l.reviewed]
+        lines = [l for l in lines if not l.note]
     recent = [Line(99, "Recent activity",
                    f"{r['day']} · {r['title']} ({SOURCE_NAMES.get(r['kind'], r['kind'])}): {r['summary']}",
-                   None, True) for r in _recent(conn, project["id"])]
+                   None, "") for r in _recent(conn, project["id"])]
 
     header = [f"# {project['name']}: context"]
     if project["description"]:
@@ -116,8 +117,11 @@ def build(conn: sqlite3.Connection, project_name: str, *, max_tokens: int = DEFA
         used += cost
 
     out = header[:]
-    if any(not l.reviewed for l in kept):
+    if any(l.note == "unreviewed" for l in kept):
         out[-1] = out[-1][:-1] + " Items marked (unreviewed) were extracted automatically; I have not checked them._"
+    if any(l.note == "checked by an assistant" for l in kept):
+        out[-1] = out[-1][:-1] + (" Items marked (checked by an assistant) were compared with their source "
+                                  "by an AI assistant, not by me._")
     sources: list[dict] = []
     for heading in [h for _, h in SECTIONS] + [h for _, h in PERSONAL] + ["Recent activity"]:
         group = [l for l in kept if l.section == heading]
@@ -128,7 +132,7 @@ def build(conn: sqlite3.Connection, project_name: str, *, max_tokens: int = DEFA
         out.append(f"## {heading}")
         bullets = []
         for l in group:
-            mark = "" if l.reviewed else " (unreviewed)"
+            mark = f" ({l.note})" if l.note else ""
             ref = ""
             if l.citation:
                 sources.append(l.citation)

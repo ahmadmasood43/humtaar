@@ -335,6 +335,16 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     """,
     _automatic_sources,
     _claim_links,
+    # 7: who reviewed a Claim. An assistant's check is recorded, but is not the User's word.
+    """
+    ALTER TABLE claims ADD COLUMN reviewed_by TEXT CHECK (reviewed_by IN ('user', 'assistant'));
+    UPDATE claims SET reviewed_by = 'user' WHERE reviewed_at IS NOT NULL;
+    DROP TRIGGER claims_ad;
+    CREATE TRIGGER claims_ad AFTER DELETE ON claims BEGIN
+        UPDATE claims SET status = 'unreviewed', replaced_by = NULL, reviewed_at = NULL, reviewed_by = NULL
+        WHERE replaced_by = old.id;
+    END;
+    """,
 ]
 
 

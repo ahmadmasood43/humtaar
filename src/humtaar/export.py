@@ -107,6 +107,8 @@ def _claim_line(k, files: dict[int, str]) -> str:
     status = k["status"]
     if k["replaced_by"]:
         status += f" {'into' if status == 'merged' else 'by'} c{k['replaced_by']}"
+    if k["reviewed_by"] == "assistant":
+        status += ", by an assistant"
     where = files.get(k["item_id"]) if k["item_id"] else None
     cite = f' ("{k["quote"]}" in [{where}]({where}){"" if k["part"] is None or k["part"] < 0 else f" message {k["part"] + 1}"})' \
         if where and k["quote"] else ""

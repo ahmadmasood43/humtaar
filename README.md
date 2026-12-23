@@ -286,7 +286,7 @@ uv run humtaar pack Trailhead               # print it; paste it into any chat
 uv run humtaar pack Trailhead -o pack.md --max-tokens 2000
 ```
 
-A pack lists the project's decisions, constraints, commitments, open questions and progress, then your general working preferences, each with a numbered source quote. It includes claims you confirmed or edited, plus high-confidence things you said yourself (marked *unreviewed*); it never includes suggestions only an assistant made, lower-confidence claims, or claims whose source text has changed. Building a pack calls no model and costs nothing.
+A pack lists the project's decisions, constraints, commitments, open questions and progress, then your general working preferences, each with a numbered source quote. It includes claims you confirmed or edited, plus high-confidence things you said yourself (marked *unreviewed*, or *checked by an assistant* if you had one check them against their sources); it never includes suggestions only an assistant made, lower-confidence claims, or claims whose source text has changed. Building a pack calls no model and costs nothing.
 
 ### Connected to Claude (MCP)
 

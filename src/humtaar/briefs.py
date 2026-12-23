@@ -18,7 +18,7 @@ import sqlite3
 from dataclasses import dataclass, field
 
 from . import projects
-from .claims import _IS_STALE
+from .claims import _IS_STALE, review_note
 from .projects import ACTIVE
 
 
@@ -41,7 +41,7 @@ class Brief:
 _IN_PROJECT = f"""k.scope = 'project' AND EXISTS (SELECT 1 FROM segment_projects sp
                   WHERE sp.segment_id = k.segment_id AND sp.project_id = ? AND sp.status IN {ACTIVE})"""
 
-_CLAIM_COLS = """k.id, k.type, k.text, k.status, k.confidence,
+_CLAIM_COLS = """k.id, k.type, k.text, k.status, k.reviewed_by, k.confidence,
                  substr(coalesce(k.valid_at, k.recorded_at), 1, 10) AS day,
                  (SELECT c.item_id FROM citations c WHERE c.claim_id = k.id ORDER BY c.id LIMIT 1) AS item_id,
                  (SELECT c.part FROM citations c WHERE c.claim_id = k.id ORDER BY c.id LIMIT 1) AS part"""
@@ -89,7 +89,8 @@ def build(conn: sqlite3.Connection, project_name: str, *, sessions: int = 4, per
 
 
 def _line(k: dict) -> str:
-    mark = "" if k["status"] != "unreviewed" else " (unreviewed)"
+    note = review_note(k)
+    mark = f" ({note})" if note else ""
     return f"- {k['day'] or 'undated'} · {k['text']}{mark} [c{k['id']}]"
 
 

@@ -59,8 +59,18 @@ def listing(conn: sqlite3.Connection, *, project: str | None = None, personal: b
     return [dict(r) for r in conn.execute(" ".join(sql), args)]
 
 
-def review(conn: sqlite3.Connection, claim_id: int, action: str, text: str | None = None) -> None:
-    """confirm, reject, edit (with new text) or reset a Claim to unreviewed.
+def review_note(row) -> str:
+    """How far a Claim has been checked, in words; empty once the User reviewed it."""
+    if row["status"] == "unreviewed":
+        return "unreviewed"
+    return "checked by an assistant" if row["reviewed_by"] == "assistant" else ""
+
+
+def review(conn: sqlite3.Connection, claim_id: int, action: str, text: str | None = None, *,
+           claim_type: str | None = None, by: str = "user") -> None:
+    """confirm, reject, edit (new text, a new type, or both) or reset a Claim to unreviewed.
+
+    `by` records who looked: "user", or "assistant" when the User asked one to check.
 
     A merged or superseded Claim that is reviewed stands on its own again, and the link
     that retired it goes back to the Review inbox.
@@ -72,23 +82,27 @@ def review(conn: sqlite3.Connection, claim_id: int, action: str, text: str | Non
             """UPDATE claim_links SET status = 'suggested', decided_at = NULL
                WHERE status = 'accepted' AND (older_id = ? OR newer_id = ?)""", (claim_id, claim_id))
     if action == "edit":
-        if not text or not text.strip():
+        text = (text or "").strip()
+        if not text and not claim_type:
             raise ValueError("Give the corrected text")
-        conn.execute("UPDATE claims SET text = ?, status = 'edited', reviewed_at = ? WHERE id = ?",
-                     (text.strip(), now(), claim_id))
+        conn.execute("""UPDATE claims SET text = ?, type = ?, status = 'edited', reviewed_at = ?, reviewed_by = ?
+                        WHERE id = ?""",
+                     (text or before["text"], claim_type or before["type"], now(), by, claim_id))
         return
     status = {"confirm": "confirmed", "reject": "rejected", "reset": "unreviewed"}.get(action)
     if status is None:
         raise ValueError(f"Unknown action {action}")
-    conn.execute("UPDATE claims SET status = ?, reviewed_at = ? WHERE id = ?",
-                 (status, None if status == "unreviewed" else now(), claim_id))
+    reset = status == "unreviewed"
+    conn.execute("UPDATE claims SET status = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ?",
+                 (status, None if reset else now(), None if reset else by, claim_id))
 
 
 def keep_despite_change(conn: sqlite3.Connection, claim_id: int) -> None:
     """The User says a stale Claim still holds: keep it, citing what it quoted then."""
     get(conn, claim_id)
     conn.execute("UPDATE citations SET stale = 0 WHERE claim_id = ?", (claim_id,))
-    conn.execute("UPDATE claims SET status = 'confirmed', reviewed_at = ? WHERE id = ?", (now(), claim_id))
+    conn.execute("UPDATE claims SET status = 'confirmed', reviewed_at = ?, reviewed_by = 'user' WHERE id = ?",
+                 (now(), claim_id))
 
 
 # ---------------------------------------------------------------- re-pinning

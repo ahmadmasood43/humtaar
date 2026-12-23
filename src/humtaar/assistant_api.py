@@ -74,7 +74,7 @@ def list_claims(conn, project: str | None = None, claim_type: str | None = None,
     rows = claims.listing(conn, project=project or None, types=[claim_type] if claim_type else None,
                           limit=max(1, min(int(limit), 200)))
     out = [{"claim_id": r["id"], "type": r["type"], "text": r["text"], "status": r["status"],
-            "confidence": r["confidence"], "stale": bool(r["is_stale"])} for r in rows]
+            "reviewed_by": r["reviewed_by"], "confidence": r["confidence"], "stale": bool(r["is_stale"])} for r in rows]
     _log(conn, "list_claims", {"project": project, "type": claim_type}, [c["claim_id"] for c in out])
     return out
 

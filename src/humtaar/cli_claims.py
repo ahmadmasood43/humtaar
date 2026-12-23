@@ -56,7 +56,7 @@ def _marks(row: dict) -> str:
     if row.get("is_stale"):
         marks.append("stale")
     if row["status"] != "unreviewed":
-        marks.append(row["status"])
+        marks.append(row["status"] + (" by an assistant" if row["reviewed_by"] == "assistant" else ""))
     if row["asserted_by"] == "assistant_unconfirmed":
         marks.append("assistant only")
     if row["confidence"] != "high":
@@ -266,7 +266,10 @@ def cmd_claim(args, conn, settings):
         if args.action == "keep":
             claims.keep_despite_change(conn, claim_id)
         else:
-            claims.review(conn, claim_id, args.action, " ".join(args.text) if args.text else None)
+            if args.type and args.action != "edit":
+                raise ValueError("--type goes with edit")
+            claims.review(conn, claim_id, args.action, " ".join(args.text) if args.text else None,
+                          claim_type=args.type)
     print("Done.")
 
 
@@ -504,6 +507,8 @@ def add_commands(sub) -> None:
     s.add_argument("action", choices=["show", "confirm", "reject", "edit", "reset", "keep"])
     s.add_argument("id", help="e.g. c12")
     s.add_argument("text", nargs="*", help="With edit: the corrected text")
+    s.add_argument("--type", choices=["decision", "open_question", "constraint", "commitment", "progress",
+                                      "preference", "idea", "fact"], help="With edit: the corrected type")
     s.set_defaults(func=cmd_claim)
 
     s = sub.add_parser("segment", help="Show a segment or change which project it belongs to")

@@ -8,12 +8,12 @@
     · {{ claim.asserted_by | words }}
     {% if claim.confidence != "high" %}· {{ claim.confidence }} confidence{% endif %}
     {% if claim.valid_at %}· {{ claim.valid_at | day }}{% endif %}
-    <span class="tag {{ claim.status }}">{{ claim.status }}</span>
+    <span class="tag {{ claim.status }}">{{ claim.status }}{% if claim.reviewed_by == "assistant" %} by an assistant{% endif %}</span>
     {% if claim.is_stale %}<span class="tag stale">quote changed in source</span>{% endif %}
   </p>
   {% if done %}<p class="done">Saved.</p>{% endif %}
   <div class="actions">
-    {% if claim.status not in ("confirmed", "edited") %}
+    {% if claim.status not in ("confirmed", "edited") or claim.reviewed_by == "assistant" %}
     <form method="post" action="/claims/{{ claim.id }}/review" data-swap="#c{{ claim.id }}">
       <input type="hidden" name="action" value="confirm"><input type="hidden" name="next" value="{{ here }}">
       <button class="confirm">Confirm</button>

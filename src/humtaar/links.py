@@ -292,15 +292,37 @@ def settle(conn, link_id: int) -> None:
     _retire(conn, link, link["older_id"], link["newer_id"], "superseded")
 
 
-def _retire(conn, link, claim_id: int, by: int, status: str) -> None:
+def settle_pair(conn, older_id: int, newer_id: int, reason: str, judged_by: str) -> int:
+    """Settle a pair that find() did not propose, on the User's word. Returns the link."""
+    if older_id == newer_id:
+        raise ValueError("A claim cannot settle itself")
+    vectors = [np.frombuffer(r["vector"], dtype=np.float32) for r in conn.execute(
+        "SELECT vector FROM claim_vectors WHERE claim_id IN (?, ?)", (older_id, newer_id))]
+    distance = 1.0
+    if len(vectors) == 2:
+        a, b = vectors
+        distance = 1.0 - float(a @ b) / max(float(np.linalg.norm(a) * np.linalg.norm(b)), 1e-9)
+    conn.execute(
+        """INSERT INTO claim_links (older_id, newer_id, distance, status, relation, reason, judged_by, created_at)
+           VALUES (?, ?, ?, 'suggested', 'settles', ?, ?, ?)
+           ON CONFLICT (older_id, newer_id) DO UPDATE SET status = 'suggested', relation = 'settles',
+               reason = excluded.reason, judged_by = excluded.judged_by""",
+        (older_id, newer_id, distance, reason[:300], judged_by, now()))
+    link = conn.execute("SELECT * FROM claim_links WHERE older_id = ? AND newer_id = ?",
+                        (older_id, newer_id)).fetchone()
+    _retire(conn, link, older_id, newer_id, "superseded", reviewer="assistant")
+    return link["id"]
+
+
+def _retire(conn, link, claim_id: int, by: int, status: str, reviewer: str = "user") -> None:
     for cid in (claim_id, by):
         row = conn.execute("SELECT status FROM claims WHERE id = ?", (cid,)).fetchone()
         if row is None:
             raise KeyError(f"No claim c{cid}")
         if row["status"] in ("merged", "superseded"):
             raise ValueError(f"c{cid} is already {row['status']}; undo that first")
-    conn.execute("UPDATE claims SET status = ?, replaced_by = ?, reviewed_at = ? WHERE id = ?",
-                 (status, by, now(), claim_id))
+    conn.execute("UPDATE claims SET status = ?, replaced_by = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ?",
+                 (status, by, now(), reviewer, claim_id))
     conn.execute("UPDATE claim_links SET status = 'accepted', decided_at = ? WHERE id = ?", (now(), link["id"]))
 
 

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import links, llm, packs, projects, search
-from .claims import RETIRED, _IS_STALE
+from .claims import RETIRED, _IS_STALE, review_note
 from .projects import ACTIVE
 
 CLAIM_DISTANCE = 0.70
@@ -112,7 +112,7 @@ def _claim_sources(conn, embedder, question: str, project_id: int | None) -> lis
                     WHERE sp.segment_id = k.segment_id AND sp.project_id = ? AND sp.status IN {ACTIVE}))"""
         args.append(project_id)
     rows = conn.execute(
-        f"""SELECT k.id, k.type, k.text, k.status, v.vector,
+        f"""SELECT k.id, k.type, k.text, k.status, k.reviewed_by, v.vector,
                    substr(coalesce(k.valid_at, k.recorded_at), 1, 10) AS day,
                    c.item_id, c.part, ve.title, s.kind
             FROM claims k JOIN claim_vectors v ON v.claim_id = k.id AND v.model = ?
@@ -153,7 +153,8 @@ def retrieve(conn: sqlite3.Connection, question: str, *, embedder=None, project:
 
     sources: list[Source] = []
     for _, r in claims:
-        review = "" if r["status"] != "unreviewed" else ", unreviewed"
+        note = review_note(r)
+        review = f", {note}" if note else ""
         sources.append(Source(len(sources) + 1, "claim", r["text"], r["item_id"], r["part"], r["title"] or "",
                               r["day"] or "", f"claim c{r['id']} ({r['type'].replace('_', ' ')}, "
                                               f"{r['day'] or 'undated'}{review})", claim_id=r["id"]))
